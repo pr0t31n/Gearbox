@@ -4,3 +4,4 @@ qrcode[pil]>=7.4.2
 Pillow>=10.0.0
 pyserial>=3.5
 cryptography>=41.0.0
+python-gvm>=24.1.0

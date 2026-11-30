@@ -938,6 +938,110 @@ class NessusConfig:
         except Exception as e:
             console.log(f"Could not clear Nessus config: {e}", "WARNING")
 
+class OpenVASConfig:
+    _CONFIG_DIR  = Path.home() / ".config" / "gearbox"
+    _CONFIG_FILE = _CONFIG_DIR / "config.yaml"
+    _KEY_FILE    = _CONFIG_DIR / ".openvas_key"
+
+    @classmethod
+    def _get_or_create_key(cls) -> bytes:
+        cls._CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        if cls._KEY_FILE.exists():
+            return cls._KEY_FILE.read_bytes().strip()
+        try:
+            from cryptography.fernet import Fernet
+            key = Fernet.generate_key()
+        except ImportError:
+            import hashlib, platform
+            seed = platform.node() + str(Path.home()) + "gearbox_openvas"
+            raw  = hashlib.sha256(seed.encode()).digest()
+            import base64
+            key  = base64.urlsafe_b64encode(raw)
+        cls._KEY_FILE.write_bytes(key)
+        cls._KEY_FILE.chmod(0o600)
+        return key
+
+    @classmethod
+    def _encrypt(cls, plaintext: str) -> str:
+        try:
+            from cryptography.fernet import Fernet
+            f = Fernet(cls._get_or_create_key())
+            return f.encrypt(plaintext.encode()).decode()
+        except ImportError:
+            import base64
+            return "b64:" + base64.b64encode(plaintext.encode()).decode()
+
+    @classmethod
+    def _decrypt(cls, ciphertext: str) -> str:
+        if ciphertext.startswith("b64:"):
+            import base64
+            return base64.b64decode(ciphertext[4:]).decode()
+        try:
+            from cryptography.fernet import Fernet
+            f = Fernet(cls._get_or_create_key())
+            return f.decrypt(ciphertext.encode()).decode()
+        except Exception:
+            return ""
+
+    @classmethod
+    def load(cls) -> tuple:
+        if not cls._CONFIG_FILE.exists():
+            return None, None
+        try:
+            if yaml is None:
+                return None, None
+            with open(cls._CONFIG_FILE, encoding="utf-8") as f:
+                cfg = yaml.safe_load(f) or {}
+            ov = cfg.get("openvas", {})
+            user = ov.get("username", "").strip()
+            enc  = ov.get("password_enc", "").strip()
+            if not user or not enc:
+                return None, None
+            pwd = cls._decrypt(enc)
+            return (user, pwd) if pwd else (None, None)
+        except Exception as e:
+            console.log(f"Could not read OpenVAS config: {e}", "WARNING")
+            return None, None
+
+    @classmethod
+    def save(cls, username: str, password: str) -> None:
+        cls._CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        existing: dict = {}
+        if cls._CONFIG_FILE.exists():
+            try:
+                if yaml is not None:
+                    with open(cls._CONFIG_FILE, encoding="utf-8") as f:
+                        existing = yaml.safe_load(f) or {}
+            except Exception:
+                pass
+        existing["openvas"] = {
+            "username":     username,
+            "password_enc": cls._encrypt(password),
+        }
+        if yaml is not None:
+            with open(cls._CONFIG_FILE, "w", encoding="utf-8") as f:
+                yaml.dump(existing, f, default_flow_style=False)
+            cls._CONFIG_FILE.chmod(0o600)
+            console.log(
+                f"OpenVAS credentials saved to {cls._CONFIG_FILE}", "INFO")
+        else:
+            console.log("PyYAML not available — cannot save config.yaml", "WARNING")
+
+    @classmethod
+    def clear(cls) -> None:
+        if not cls._CONFIG_FILE.exists():
+            return
+        try:
+            if yaml is not None:
+                with open(cls._CONFIG_FILE, encoding="utf-8") as f:
+                    cfg = yaml.safe_load(f) or {}
+                cfg.pop("openvas", None)
+                with open(cls._CONFIG_FILE, "w", encoding="utf-8") as f:
+                    yaml.dump(cfg, f, default_flow_style=False)
+        except Exception as e:
+            console.log(f"Could not clear OpenVAS config: {e}", "WARNING")
+
+
 GB_STATUS_PREFIX  = "__GB_STATUS__:"
 GB_FINDING_PREFIX = "__GB_FINDING__:"
 
@@ -2907,6 +3011,7 @@ class ModuleContext:
     net:             Any   # NetworkUtils
     # State flags
     skip_nessus:     bool = False
+    skip_openvas:    bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -6708,6 +6813,298 @@ class NessusModule(BaseModule):
                     count += 1
         except Exception as e:
             self.ctx.logger.warn(f"Could not parse Nessus CSV: {e}")
+        return count
+
+
+# ---------------------------------------------------------------------------
+# OpenVAS Module
+# ---------------------------------------------------------------------------
+
+class OpenVASModule(BaseModule):
+    name            = "OpenVAS"
+    description     = "Run OpenVAS/GVM vulnerability scan against discovered hosts"
+    concurrent_safe = True
+    _POLL_INTERVAL  = 30
+    _MAX_POLLS      = 240
+
+    GVM_SOCKET_PATHS = [
+        "/run/gvmd/gvmd.sock",
+        "/var/run/gvmd/gvmd.sock",
+        "/run/gvm/gvmd.sock",
+        "/var/run/gvm/gvmd.sock",
+        "/usr/local/var/run/gvmd.sock",
+    ]
+    FULL_AND_FAST_CONFIG = "daba56c8-73ec-11df-a475-002264764cea"
+    DEFAULT_SCANNER      = "08b69003-5fc2-4037-a479-93b440211c73"
+    XML_REPORT_FORMAT    = "a994b278-1f62-11e1-96ac-406186ea4fc5"
+
+    def _find_socket(self) -> str:
+        for sp in self.GVM_SOCKET_PATHS:
+            if Path(sp).exists():
+                return sp
+        return self.GVM_SOCKET_PATHS[0]
+
+    def _connect(self, username, password, socket_path=None):
+        try:
+            from gvm.connections import UnixSocketConnection
+            from gvm.protocols.gmp import Gmp
+            from gvm.transforms import EtreeTransform
+        except ImportError:
+            return None, "python-gvm not installed"
+        sock = socket_path or self._find_socket()
+        if not Path(sock).exists():
+            return None, f"GVM socket not found: {sock}"
+        try:
+            conn = UnixSocketConnection(path=sock, timeout=30)
+            transform = EtreeTransform()
+            gmp = Gmp(connection=conn, transform=transform)
+            gmp.authenticate(username, password)
+            return gmp, None
+        except Exception as e:
+            return None, str(e)
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            if getattr(self.ctx, 'skip_openvas', False):
+                self._mark_skipped("--skip-openvas flag set")
+                return
+
+            net_cfg = getattr(self.ctx, '_openvas_net_cfg', None) or \
+                      self.ctx.progress.get_module_status(
+                          self.ctx.subdevice_key, self.ctx.interface,
+                          self.ctx.instance_key, "_network_configured")
+            if not net_cfg or net_cfg in ("pending", "skipped", ""):
+                self._mark_skipped("No network configuration established")
+                return
+
+            live_ips = list(getattr(self.ctx, '_live_ips', None) or [])
+            if not live_ips:
+                raw = self.ctx.progress.get_module_status(
+                    self.ctx.subdevice_key, self.ctx.interface,
+                    self.ctx.instance_key, "_live_ips")
+                if raw:
+                    try:
+                        live_ips = json.loads(raw)
+                    except Exception:
+                        live_ips = []
+            if not live_ips:
+                self._mark_skipped("No live targets discovered — skipping OpenVAS scan")
+                return
+
+            ov_user, ov_pass = OpenVASConfig.load()
+            if not ov_user:
+                ov_user = (os.environ.get("OPENVAS_USER", "")
+                           or os.environ.get("openvas_user", "")).strip()
+            if not ov_pass:
+                ov_pass = (os.environ.get("OPENVAS_PASS", "")
+                           or os.environ.get("openvas_pass", "")).strip()
+
+            if ov_user and ov_pass:
+                self.ctx.logger.info("OpenVAS credentials loaded.", tool="openvas")
+            if not ov_user:
+                ov_user = self._prompt(
+                    "OpenVAS/GVM username (or type 'skip' to disable OpenVAS for this run):",
+                    prompt_type="text", skippable=True).strip()
+                if not ov_user or ov_user.lower() == "skip":
+                    self._mark_skipped("OpenVAS credentials not provided")
+                    return
+            if not ov_pass:
+                ov_pass = self._prompt("OpenVAS/GVM password:", prompt_type="password").strip()
+                if not ov_pass:
+                    self._mark_skipped("OpenVAS password not provided")
+                    return
+                OpenVASConfig.save(ov_user, ov_pass)
+                os.environ["OPENVAS_USER"] = ov_user
+                os.environ["OPENVAS_PASS"] = ov_pass
+
+            gmp, err = self._connect(ov_user, ov_pass)
+            if gmp is None:
+                self._mark_skipped(f"Cannot connect to GVM: {err}")
+                return
+
+            server_ips = _get_server_ips()
+            server_ips.add(net_cfg)
+            scan_hosts = [ip for ip in live_ips if ip not in server_ips]
+            if not scan_hosts:
+                self._mark_skipped("All hosts belong to the scanner — nothing to scan")
+                return
+            targets_str = ",".join(scan_hosts)
+            self.ctx.logger.info(
+                f"OpenVAS targets: {len(scan_hosts)} host(s) "
+                f"(live IPs: {live_ips}, excluded: {sorted(server_ips)})",
+                tool="openvas")
+
+            out_dir = self.ctx.instance_dir / "OpenVAS"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            scan_name = (f"GearBox-{self.ctx.instance_key}-"
+                         f"{datetime.now().strftime('%Y%m%d-%H%M%S')}")
+
+            try:
+                target_resp = gmp.create_target(
+                    name=f"{scan_name}-targets",
+                    hosts=[targets_str],
+                    comment="Auto-created by Gearbox OpenVAS module")
+                target_id = target_resp.get("id")
+            except Exception as e:
+                self._mark_error(f"Could not create OpenVAS target: {e}")
+                return
+            if not target_id:
+                self._mark_error("GVM returned no target ID")
+                return
+
+            try:
+                task_resp = gmp.create_task(
+                    name=scan_name,
+                    config_id=self.FULL_AND_FAST_CONFIG,
+                    target_id=target_id,
+                    scanner_id=self.DEFAULT_SCANNER,
+                    comment="Auto-created by Gearbox OpenVAS module")
+                task_id = task_resp.get("id")
+            except Exception as e:
+                self._mark_error(f"Could not create OpenVAS task: {e}")
+                return
+            if not task_id:
+                self._mark_error("GVM returned no task ID")
+                return
+
+            try:
+                gmp.start_task(task_id)
+            except Exception as e:
+                self._mark_error(f"Could not start OpenVAS task: {e}")
+                return
+
+            self.ctx.logger.info(f"OpenVAS scan started: task {task_id}", tool="openvas")
+            self.ctx._openvas_task_id = task_id
+            findings_count = self._poll_openvas(gmp, task_id, out_dir, ov_user, ov_pass)
+            self.ctx._openvas_task_id = None
+
+            if findings_count >= 0:
+                self._mark_complete(f"OpenVAS scan complete — {findings_count} finding(s)")
+            else:
+                self._mark_error("OpenVAS scan did not complete — check GVM logs")
+
+        except Exception as e:
+            self.ctx.logger.error(f"OpenVAS failed: {e}", exc=e, tool="openvas")
+            self._mark_error(str(e))
+
+    def _poll_openvas(self, gmp, task_id, out_dir, username, password):
+        self.ctx.logger.info(f"Polling OpenVAS task {task_id}…", tool="openvas")
+        for attempt in range(self._MAX_POLLS):
+            time.sleep(self._POLL_INTERVAL)
+            try:
+                task_resp = gmp.get_task(task_id)
+                status = task_resp.find("task/status")
+                status_text = status.text if status is not None else "Unknown"
+                progress_el = task_resp.find("task/progress")
+                progress = progress_el.text if progress_el is not None else "?"
+                self.ctx.logger.info(
+                    f"  Task {task_id}: {status_text} ({progress}%) (poll {attempt+1})",
+                    tool="openvas")
+                if status_text == "Done":
+                    break
+                if status_text in ("Stop Requested", "Stopped", "Delete Requested"):
+                    self.ctx.logger.warn(f"OpenVAS task {status_text}", tool="openvas")
+                    return -1
+            except Exception as e:
+                self.ctx.logger.warn(f"Poll {attempt+1} error: {e}", tool="openvas")
+                try:
+                    gmp, err = self._connect(username, password)
+                    if err:
+                        self.ctx.logger.warn(f"Reconnect failed: {err}", tool="openvas")
+                except Exception:
+                    pass
+        else:
+            self.ctx.logger.warn("Poll loop exhausted — OpenVAS scan may still be running",
+                                 tool="openvas")
+            return -1
+
+        try:
+            report_resp = gmp.get_task(task_id)
+            report_el = report_resp.find(".//report")
+            report_id = report_el.get("id") if report_el is not None else None
+        except Exception as e:
+            self.ctx.logger.warn(f"Could not get report ID: {e}", tool="openvas")
+            return 0
+        if not report_id:
+            self.ctx.logger.warn("No report ID found on completed task", tool="openvas")
+            return 0
+
+        try:
+            xml_resp = gmp.get_report(
+                report_id,
+                report_format_id=self.XML_REPORT_FORMAT,
+                details=True)
+            import xml.etree.ElementTree as ET
+            xml_str = ET.tostring(xml_resp, encoding="unicode")
+            out_path = out_dir / "openvas_results.xml"
+            out_path.write_text(xml_str, encoding="utf-8")
+            self.ctx.logger.info(
+                f"Downloaded OpenVAS XML → {out_path} ({len(xml_str):,} chars)",
+                tool="openvas")
+        except Exception as e:
+            self.ctx.logger.warn(f"Could not download OpenVAS report: {e}", tool="openvas")
+            return 0
+
+        return self._parse_openvas_xml(out_path)
+
+    def _parse_openvas_xml(self, xml_path: Path) -> int:
+        count = 0
+        def _risk(sev_str):
+            try:
+                s = float(sev_str)
+            except (TypeError, ValueError):
+                return "Informational"
+            if s >= 9.0: return "Critical"
+            if s >= 7.0: return "High"
+            if s >= 4.0: return "Medium"
+            if s > 0.0:  return "Low"
+            return "Informational"
+
+        try:
+            import xml.etree.ElementTree as ET
+            tree = ET.parse(str(xml_path))
+            root = tree.getroot()
+            results_elem = root.find(".//results") or root
+            for result in results_elem.iter("result"):
+                sev = (result.findtext("severity") or "0")
+                risk = _risk(sev)
+                threat = (result.findtext("threat") or "").strip().lower()
+                if threat in ("log", "debug", "false positive", ""):
+                    continue
+                if risk == "Informational":
+                    continue
+                name = (result.findtext("name") or "Unknown OpenVAS Finding")
+                host_el = result.find("host")
+                ip = host_el.text.strip() if host_el is not None and host_el.text else ""
+                port_str = (result.findtext("port") or "0")
+                port = port_str.split("/")[0] if "/" in port_str else port_str
+                description = (result.findtext("description") or "").strip()
+                nvt = result.find("nvt")
+                oid = nvt.get("oid", "") if nvt is not None else ""
+                solution = ""
+                if nvt is not None:
+                    solution = (nvt.findtext("solution") or "").strip()
+                cves = []
+                refs = result.find("nvt/refs") if nvt is not None else None
+                if refs is not None:
+                    cves = [r.get("id") for r in refs.iter("ref")
+                            if r.get("type") == "cve" and r.get("id")]
+                self.ctx.create_finding(
+                    title=name,
+                    description=description[:400],
+                    tool="openvas",
+                    tool_risk=risk,
+                    cve_ids=cves,
+                    affected_component=f"{ip}:{port}",
+                    remediation=solution,
+                    source_type="primary",
+                    ip=ip, port=port,
+                    output_file=str(xml_path),
+                )
+                count += 1
+        except Exception as e:
+            self.ctx.logger.warn(f"Could not parse OpenVAS XML: {e}")
         return count
 
 
@@ -18638,6 +19035,7 @@ _MODULE_REGISTRY: dict[str, type] = {
     "DhcpServer":       DhcpServerModule,
     "NmapLive":         NmapLiveModule,
     "Nessus":           NessusModule,
+    "OpenVAS":          OpenVASModule,
     "Responder":        ResponderModule,
     "NmapPort":         NmapPortModule,
     "BannerGrab":       BannerGrabModule,
@@ -19122,8 +19520,9 @@ class ProjectOrchestrator:
         logger:      GearboxLogger,
         db:          DatabaseManager,
         findings:    FindingManager,
-        skip_nessus: bool = False,
-        risk_map:    dict = None,
+        skip_nessus:  bool = False,
+        skip_openvas: bool = False,
+        risk_map:     dict = None,
     ) -> None:
         self.config       = config
         self.config_path  = config_path
@@ -19133,6 +19532,7 @@ class ProjectOrchestrator:
         self.db           = db
         self.findings     = findings
         self.skip_nessus  = skip_nessus
+        self.skip_openvas = skip_openvas
         self.risk_map     = risk_map or {}
         self.ip_tracker   = _get_ip_tracker(project_dir)
 
@@ -19219,6 +19619,7 @@ class ProjectOrchestrator:
                 ip_tracker     = self.ip_tracker,
                 net            = NetworkUtils(self.logger),
                 skip_nessus    = self.skip_nessus,
+                skip_openvas   = self.skip_openvas,
             )
             PhotoModule(ctx).run()
 
@@ -19407,6 +19808,7 @@ class ProjectOrchestrator:
             ip_tracker     = self.ip_tracker,
             net            = NetworkUtils(self.logger),
             skip_nessus    = self.skip_nessus,
+            skip_openvas   = self.skip_openvas,
         )
         orch = InstanceOrchestrator(
             ctx, threading.Semaphore(_PHASE_SEMAPHORE_COUNT))
@@ -19826,6 +20228,12 @@ def _update_tools() -> None:
         help="Skip Nessus vulnerability scanning for this run",
     )
     parser.add_argument(
+        "--skip-openvas",
+        action="store_true",
+        default=False,
+        help="Skip OpenVAS/GVM vulnerability scanning for this run",
+    )
+    parser.add_argument(
         "--risk-map",
         metavar="CSV",
         default="",
@@ -19883,6 +20291,12 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         default=False,
         help="Skip Nessus vulnerability scanning for this run",
+    )
+    parser.add_argument(
+        "--skip-openvas",
+        action="store_true",
+        default=False,
+        help="Skip OpenVAS/GVM vulnerability scanning for this run",
     )
     parser.add_argument(
         "--risk-map",
@@ -20140,6 +20554,7 @@ def main() -> None:
         db           = db,
         findings     = findings,
         skip_nessus  = args.skip_nessus,
+        skip_openvas = args.skip_openvas,
         risk_map     = risk_map,
     )
     orchestrator.run()

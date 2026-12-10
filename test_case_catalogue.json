@@ -513,6 +513,24 @@
             "Validate whether the interface enables traffic observation, network access, or remote-management reachability without device authorization."
           ],
           "result": ""
+        },
+        {
+          "title": "In-Line USB MITM (Facedancer/GreatFET USBProxy)",
+          "testing_tools": [
+            "UsbMitmModule",
+            "facedancer",
+            "lsusb"
+          ],
+          "finding_mapping": [
+            "GB-USB-MITM-001"
+          ],
+          "methodology": [
+            "Confirm a Facedancer board (GreatFET One) is attached to the test host (detect-first + mandatory photo).",
+            "Interpose the board in-line: target USB device → GreatFET → test host; confirm the transparent-proxy topology with the operator.",
+            "Run a bounded USBProxy capture relaying and logging all control/bulk/interrupt transfers; snapshot the device descriptors (lsusb -v).",
+            "Raise a finding when traffic is successfully relayed in-line (no USB peripheral authentication/encryption); honest-skip when no board or usbproxy entrypoint is present."
+          ],
+          "result": ""
         }
       ]
     },

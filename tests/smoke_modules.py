@@ -250,6 +250,22 @@ def cycle3_jtag():
     check("jtag: debug access LOCKED (RDP/sticky)", gbx._jtag_debug_access_open(locked) is False)
     check("jtag: debug access empty -> False", gbx._jtag_debug_access_open("") is False)
 
+def cycle4_usb_mitm():
+    print("\n== Cycle 4: USB MITM usbproxy summarizer ==")
+    log = ("USBProxy started\n"
+           "device descriptor: idVendor=0x1050 idProduct=0x0407 bDeviceClass=0x00\n"
+           "control SETUP IN GET_DESCRIPTOR\n"
+           "bulk OUT host-> device 64 bytes\n"
+           "bulk IN device-> host 64 bytes\n"
+           "interrupt IN device-> host 8 bytes\n")
+    s = gbx._usb_mitm_summarize(log)
+    check("usbmitm: device descriptor seen", s["has_device_descriptor"] is True)
+    check("usbmitm: vendor parsed", s["vendor"] == "1050")
+    check("usbmitm: product parsed", s["product"] == "0407")
+    check("usbmitm: transfers counted (>0)", s["transfers"] > 0)
+    check("usbmitm: proxied True", s["proxied"] is True)
+    check("usbmitm: empty log not proxied", gbx._usb_mitm_summarize("")["proxied"] is False)
+
 if __name__ == "__main__":
     cycle0_predicates()
     cycle0_fhir_live()
@@ -258,6 +274,7 @@ if __name__ == "__main__":
     cycle1_can_enum()
     cycle2_bt_inquiry()
     cycle3_jtag()
+    cycle4_usb_mitm()
     print(f"\n==== SMOKE RESULT: {len(PASS)} passed, {len(FAIL)} failed ====")
     if FAIL:
         print("FAILURES:", FAIL); sys.exit(1)

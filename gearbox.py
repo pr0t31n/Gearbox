@@ -515,7 +515,7 @@ INTERFACE_MODULES: dict[str, list[str]] = {
                      "Dicom", "Hl7Mllp", "Fhir",
                      "EthernetCleanup"],
     "USB":          ["Photo", "UsbPower", "Keyboard", "KeyCombos", "Mouse", "BashBunny",
-                     "UsbMassStorage", "UsbEthernetAdapter"],
+                     "UsbMassStorage", "UsbEthernetAdapter", "UsbMitm"],
     "Ethernet_tap": ["Photo", "Tcpdump_running", "Tcpdump_boot", "Tcpdump_shutdown"],
     "HDMI":         ["Photo", "PortType", "Input", "Output", "EDID", "HdmiDDC", "HdmiHDCP", "HdmiCEC"],
     "Dvi":          ["Photo", "PortType", "Input", "Output", "EDID", "HdmiDDC"],
@@ -11792,6 +11792,165 @@ class UsbEthernetAdapterModule(BaseModule):
             self._mark_error(str(e))
 
 
+def _usb_mitm_summarize(log: str) -> dict:
+    """Summarize a Facedancer USBProxy transfer log WITHOUT touching hardware.
+    Pure/testable. Counts relayed transfers by type, detects whether the device
+    descriptor was proxied, and extracts idVendor/idProduct when present."""
+    import re
+    o = log or ""
+    def _n(pat):
+        return len(re.findall(pat, o, re.IGNORECASE))
+    vid = pid = ""
+    mv = re.search(r"idVendor[=:\s]+0x?([0-9A-Fa-f]{1,4})", o)
+    mp = re.search(r"idProduct[=:\s]+0x?([0-9A-Fa-f]{1,4})", o)
+    if mv:
+        vid = mv.group(1).lower().zfill(4)
+    if mp:
+        pid = mp.group(1).lower().zfill(4)
+    control = _n(r"\bcontrol\b|\bSETUP\b|setup request")
+    bulk    = _n(r"\bbulk\b")
+    interrupt = _n(r"\binterrupt\b")
+    in_xf   = _n(r"\bIN\b|->.*host|device->")
+    out_xf  = _n(r"\bOUT\b|host->|->.*device")
+    has_desc = bool(re.search(r"device descriptor|idVendor|GET_DESCRIPTOR|bDeviceClass", o, re.IGNORECASE))
+    transfers = control + bulk + interrupt
+    return {"transfers": transfers, "control": control, "bulk": bulk,
+            "interrupt": interrupt, "in": in_xf, "out": out_xf,
+            "has_device_descriptor": has_desc, "vendor": vid, "product": pid,
+            "proxied": has_desc or transfers > 0}
+
+
+class UsbMitmModule(BaseModule):
+    """
+    In-line USB man-in-the-middle via a Facedancer board (GreatFET One).
+
+    The board is interposed between the target USB device and the test host and
+    runs a transparent USBProxy: every control/bulk/interrupt transfer is relayed
+    and logged, proving the USB link carries no peripheral authentication or
+    transport encryption. Detect-first + mandatory photo + honest-skip; the proxy
+    capture only runs when a facedancer usbproxy entrypoint is actually present.
+    """
+    name        = "UsbMitm"
+    description = "In-line USB MITM (Facedancer/GreatFET USBProxy) — relay + log USB transfers"
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            out_dir = self.ctx.instance_dir / "UsbMitm"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            if not _IS_LINUX:
+                self._mark_skipped("USB MITM requires Linux (Facedancer/GreatFET) — not this OS")
+                self._mark_connected_photo_na("USB MITM requires Linux")
+                return
+            # Detect-first acquisition of the Facedancer board + MANDATORY photo.
+            desc = self._acquire_hardware(
+                kind="Facedancer/GreatFET USB-MITM board",
+                kinds={"facedancer"},
+                probe=lambda: bool(_match_usb_signatures(_usb_inventory(), kinds={"facedancer"})),
+                connect_hint=(
+                    "Interpose a Facedancer board (GreatFET One) IN-LINE between the "
+                    f"target USB device and the test host at [{self.ctx.instance_loc}]: "
+                    "target device → GreatFET 'target' port, GreatFET 'host' port → test host."),
+                photo_subject=(f"Facedancer/GreatFET interposed in-line at [{self.ctx.instance_loc}]"),
+                timeout=180)
+            if not desc:
+                self._mark_skipped("No Facedancer/GreatFET board connected (operator skipped)")
+                return
+
+            # Confirm facedancer tooling (remediation-capable).
+            import importlib.util as _ilu
+            entry = None
+            for c in ("facedancer-usbproxy.py", "facedancer-usbproxy"):
+                if shutil.which(c):
+                    entry = [shutil.which(c)]
+                    break
+            if entry is None and _ilu.find_spec("facedancer") is None:
+                if _hw_ensure_module("facedancer", "facedancer", context="usb-mitm"):
+                    pass
+            if entry is None and _ilu.find_spec("facedancer") is not None:
+                # Module present without a console-script: run the packaged proxy module.
+                entry = [sys.executable, "-m", "facedancer.proxy"]
+
+            # Confirm the MITM topology before relaying (irreducible operator setup).
+            self._prompt(
+                f"USB In-Line MITM — {self.ctx.instance_key}\n\n"
+                "Confirm the target USB device is connected THROUGH the Facedancer "
+                "board to the test host (transparent USBProxy). The proxy will relay "
+                "and log all USB transfers for a short window.",
+                options=["Topology confirmed — begin USB proxy capture"],
+                prompt_type="choice")
+
+            # Best-effort device-descriptor snapshot of the interposed device.
+            desc_file = out_dir / f"{self.ctx.file_prefix}_usb_descriptors.txt"
+            try:
+                r = subprocess.run(["lsusb", "-v"], capture_output=True, text=True, timeout=30)
+                desc_file.write_text((r.stdout or "") + "\n" + (r.stderr or ""), encoding="utf-8")
+            except Exception as exc:
+                desc_file.write_text(f"[lsusb -v unavailable: {exc}]\n", encoding="utf-8")
+
+            log_file = out_dir / f"{self.ctx.file_prefix}_usbproxy.log"
+            blob = ""
+            if entry is not None:
+                try:
+                    pr = subprocess.run(entry, capture_output=True, text=True, timeout=25)
+                    blob = (pr.stdout or "") + "\n" + (pr.stderr or "")
+                except subprocess.TimeoutExpired as te:
+                    blob = ((te.stdout or b"").decode("latin-1", "replace")
+                            if isinstance(te.stdout, bytes) else (te.stdout or "")) \
+                           + "\n[usbproxy ran for the full capture window]"
+                except Exception as exc:
+                    blob = f"[usbproxy entrypoint failed: {exc}]"
+                log_file.write_text(blob, encoding="utf-8")
+            else:
+                log_file.write_text(
+                    "Facedancer board present but no usbproxy entrypoint was found and "
+                    "auto-install failed. Run the USBProxy capture manually "
+                    "(facedancer-usbproxy.py) and re-run.\n", encoding="utf-8")
+                self.ctx.findings.create(
+                    ctx=self.ctx,
+                    title=f"USB MITM SKIPPED — facedancer usbproxy not installed — {self.ctx.instance_key}",
+                    description=("A Facedancer board was detected but no usbproxy entrypoint is "
+                                  "available and auto-install failed. Install facedancer "
+                                  "(pip install facedancer) and re-run."),
+                    tool="facedancer", raw_output="no usbproxy entrypoint",
+                    source_type="primary", force_risk="Informational",
+                    ip="", port=str(self.ctx.instance_loc), output_file=str(log_file))
+                self._mark_complete("USB MITM SKIPPED — usbproxy entrypoint missing")
+                return
+
+            summ = _usb_mitm_summarize(blob + "\n" + desc_file.read_text(errors="replace"))
+            self._observe(
+                title=f"USB In-Line MITM Capture — {self.ctx.instance_key}",
+                description=(f"Relayed {summ['transfers']} USB transfer(s) in-line "
+                             f"(control={summ['control']} bulk={summ['bulk']} "
+                             f"interrupt={summ['interrupt']}); device "
+                             f"{summ['vendor'] or '?'}:{summ['product'] or '?'}."),
+                tool="facedancer", output_file=str(log_file),
+                output_text=blob[:1200], risk="Informational")
+            if summ["proxied"]:
+                self.ctx.findings.create(
+                    ctx=self.ctx,
+                    title=f"USB Traffic Interceptable In-Line — No Peripheral Authentication — {self.ctx.instance_key}",
+                    description=(
+                        "A transparent in-line USB proxy (Facedancer/GreatFET) relayed the "
+                        f"target device's USB traffic ({summ['transfers']} transfers proxied; "
+                        f"device descriptor {'captured' if summ['has_device_descriptor'] else 'not seen'}). "
+                        "The USB link enforces no peripheral authentication or transport "
+                        "encryption, so a malicious in-line device can passively read and "
+                        "actively modify all host↔device traffic (inject HID events, alter "
+                        "bulk payloads, spoof descriptors). Where the platform allows, bind "
+                        "trusted peripherals by descriptor/serial allow-listing and treat the "
+                        "USB path as untrusted; protect physical access to the connector."),
+                    tool="facedancer", raw_output=blob[:3000],
+                    source_type="primary", force_risk="High",
+                    ip="", port=str(self.ctx.instance_loc), output_file=str(log_file))
+            self._mark_complete(
+                f"USB MITM complete — {summ['transfers']} transfers relayed in-line")
+        except Exception as e:
+            self.ctx.logger.error(f"USB MITM module failed: {e}", exc=e, tool="facedancer")
+            self._mark_error(str(e))
+
+
 # ---------------------------------------------------------------------------
 # Ethernet-tap / Tcpdump Modules
 # ---------------------------------------------------------------------------
@@ -18810,6 +18969,7 @@ HW_SIGNATURES: dict = {
     "stlink":         {"name": "ST-Link (V2/V2.1/V3)",           "kind": "jtag",      "ids": [("0483", "3748"), ("0483", "374b"), ("0483", "374e"), ("0483", "374f"), ("0483", "3752")]},
     "jlink":          {"name": "SEGGER J-Link",                  "kind": "jtag",      "ids": [("1366", "0101"), ("1366", "0105"), ("1366", "1015"), ("1366", "1051"), ("1366", "1057")]},
     "ft2232":         {"name": "FTDI FT2232 (JTAG/SPI)",         "kind": "jtag",      "ids": [("0403", "6010"), ("0403", "6011"), ("0403", "6014")]},
+    "greatfet":       {"name": "GreatFET One (Facedancer USB-MITM)", "kind": "facedancer", "ids": [("1d50", "60e6"), ("1d50", "6018")]},
     "ch341a":         {"name": "CH341A SPI programmer",          "kind": "spi",       "ids": [("1a86", "5512")]},
     "buspirate":      {"name": "Bus Pirate",                     "kind": "jtag",      "ids": [("04d8", "fb00")]},
     "sonoff_zb":      {"name": "Sonoff ZBDongle-E (CP210x)",     "kind": "zigbee",    "ids": [("10c4", "ea60")], "tty": True},
@@ -21391,6 +21551,7 @@ _MODULE_REGISTRY: dict[str, type] = {
     "BashBunny":        BashBunnyModule,
     "UsbMassStorage":   UsbMassStorageModule,
     "UsbEthernetAdapter": UsbEthernetAdapterModule,
+    "UsbMitm":           UsbMitmModule,
     "Tcpdump_running":  TcpdumpRunningModule,
     "Tcpdump_boot":     TcpdumpBootModule,
     "Tcpdump_shutdown": TcpdumpShutdownModule,

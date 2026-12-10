@@ -309,6 +309,22 @@ def cycle6_poct_tcp():
     check("poct: plain HTTP not misclassified as ASTM",
           gbx._astm_classify(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n")["looks_astm"] is False)
 
+def cycle7_nac():
+    print("\n== Cycle 7: NAC / 802.1X EAPOL summary ==")
+    dot1x = ("12:00:01.100000 00:11:22:33:44:55 > 01:80:c2:00:00:03, "
+             "ethertype 802.1X (0x888e), length 60: EAPOL request, id\n"
+             "12:00:03.200000 ... EAP, type Identity\n"
+             "2 packets captured\n")
+    s = gbx._eapol_summary(dot1x)
+    check("nac: eapol_seen True", s["eapol_seen"] is True)
+    check("nac: request_identity True", s["request_identity_seen"] is True)
+    check("nac: frame count parsed", s["frame_count"] == 2)
+    quiet = "0 packets captured\n"
+    q = gbx._eapol_summary(quiet)
+    check("nac: no eapol when quiet", q["eapol_seen"] is False)
+    check("nac: no request-identity when quiet", q["request_identity_seen"] is False)
+    check("nac: empty -> no eapol", gbx._eapol_summary("")["eapol_seen"] is False)
+
 if __name__ == "__main__":
     cycle0_predicates()
     cycle0_fhir_live()
@@ -320,6 +336,7 @@ if __name__ == "__main__":
     cycle4_usb_mitm()
     cycle5_firmware()
     cycle6_poct_tcp()
+    cycle7_nac()
     print(f"\n==== SMOKE RESULT: {len(PASS)} passed, {len(FAIL)} failed ====")
     if FAIL:
         print("FAILURES:", FAIL); sys.exit(1)

@@ -3007,6 +3007,28 @@
           "result": ""
         }
       ]
+    },
+    {
+      "name": "Network Access Control / 802.1X",
+      "test_cases": [
+        {
+          "title": "Wired 802.1X / NAC Enforcement Check",
+          "testing_tools": [
+            "NacAssessModule",
+            "tcpdump"
+          ],
+          "finding_mapping": [
+            "GB-NAC-001",
+            "GB-NAC-002"
+          ],
+          "methodology": [
+            "Passively capture EAPOL (ether proto 0x888e) on the test interface for a short window.",
+            "Correlate observed 802.1X traffic (EAP Request-Identity) with whether the unauthenticated test device obtained network access to live hosts.",
+            "Report an open port (no EAPOL + access) or a bypass/fail-open (EAPOL present + access); when no access was obtained and EAPOL was seen, record that 802.1X appears enforced."
+          ],
+          "result": ""
+        }
+      ]
     }
   ]
 }

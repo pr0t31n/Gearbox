@@ -510,7 +510,7 @@ REQUIRED_TOOLS: list[dict] = [
 # ---------------------------------------------------------------------------
 INTERFACE_MODULES: dict[str, list[str]] = {
     "Ethernet":     ["Photo", "EthernetIface", "Ethtool", "ConfigDiscovery",
-                     "TrafficCollector", "DhcpServer", "NmapLive", "Nessus", "Responder",
+                     "TrafficCollector", "DhcpServer", "NmapLive", "NacAssess", "Nessus", "Responder",
                      "NmapPort", "BannerGrab", "Web", "Nuclei", "SSL", "SSH", "FTP", "SMB", "NFS",
                      "Dicom", "Hl7Mllp", "Fhir", "PoctTcp",
                      "EthernetCleanup"],
@@ -5829,6 +5829,110 @@ class ConfigDiscoveryModule(BaseModule):
 # ---------------------------------------------------------------------------
 # TrafficCollector Module
 # ---------------------------------------------------------------------------
+
+def _eapol_summary(text: str) -> dict:
+    """Parse tcpdump EAPOL (ether proto 0x888e) output WITHOUT touching the wire.
+    Pure/testable. Returns whether any 802.1X/EAPOL traffic and an
+    EAP Request-Identity were seen, plus a frame count."""
+    import re
+    o = text or ""
+    eapol  = bool(re.search(r"EAPOL|802\.1X|\bEAP\b", o))
+    req_id = bool(re.search(r"request[,\s/]*id|type\s+Identity|Request\s+Identity|"
+                            r"EAP\s+request.*identity", o, re.IGNORECASE))
+    m = re.search(r"(\d+)\s+packets?\s+captured", o)
+    count = int(m.group(1)) if m else len(re.findall(r"(?m)^\d{2}:\d{2}:\d{2}\.", o))
+    return {"eapol_seen": eapol, "request_identity_seen": req_id, "frame_count": count}
+
+
+class NacAssessModule(BaseModule):
+    """
+    Wired network-access-control / 802.1X enforcement check.
+
+    Passively captures EAPOL (ether proto 0x888e) on the test interface for a
+    short window and correlates it with whether Gearbox obtained network access
+    (live target hosts). If the port admitted the test device without enforcing
+    802.1X, that is reported — an unauthenticated device on a clinical segment.
+    """
+    name            = "NacAssess"
+    description     = "802.1X / NAC enforcement check (passive EAPOL capture + access correlation)"
+    concurrent_safe = False
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            link_alive = self.ctx.progress.get_module_status(
+                self.ctx.subdevice_key, self.ctx.interface,
+                self.ctx.instance_key, "_link_alive")
+            if link_alive == "no":
+                self._mark_na("Port is dead — no link detected")
+                self._mark_connected_photo_na("NAC check runs over the network — no tool connected")
+                return
+            iface = self.ctx.config.get("test_interface", "eth0")
+            out_dir = self.ctx.instance_dir / "NacAssess"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            cap = out_dir / f"{self.ctx.file_prefix}_eapol.txt"
+            if tool_available("tcpdump"):
+                run_tool(["bash", "-c",
+                          f"timeout 25 tcpdump -i {iface} -nn -v 'ether proto 0x888e' 2>&1 || true"],
+                         self.ctx, tool_name="tcpdump", output_file=cap, timeout=35)
+            else:
+                cap.write_text("tcpdump unavailable — EAPOL capture skipped.\n")
+            text = cap.read_text(errors="replace") if cap.exists() else ""
+            summ = _eapol_summary(text)
+            hosts = self._target_hosts()
+            access_obtained = bool(hosts)
+            self._observe(
+                title=f"802.1X / EAPOL Capture — {self.ctx.instance_key}",
+                description=(f"Captured EAPOL on {iface}: eapol_seen={summ['eapol_seen']}, "
+                             f"request_identity={summ['request_identity_seen']}, "
+                             f"frames={summ['frame_count']}; network access "
+                             f"{'obtained' if access_obtained else 'not obtained'} "
+                             f"({len(hosts)} host(s))."),
+                tool="tcpdump", output_file=str(cap),
+                output_text=text[:1000], risk="Informational")
+            if access_obtained and summ["request_identity_seen"]:
+                self.ctx.findings.create(
+                    ctx=self.ctx,
+                    title=f"802.1X Present but Test Device Admitted — Possible NAC Bypass / Fail-Open — {self.ctx.instance_key}",
+                    description=(
+                        "The switch port issued EAP Request-Identity (802.1X is configured) yet "
+                        "the unauthenticated Gearbox test device still obtained network access and "
+                        "reached live hosts. This indicates the port fails open, permits MAC "
+                        "Authentication Bypass (MAB), or has a guest/fallback VLAN — any of which "
+                        "lets a rogue device onto the clinical network by impersonating or "
+                        "outlasting a legitimate endpoint. Enforce 802.1X with a closed default, "
+                        "disable/limit MAB, and alert on new MACs on medical-device ports."),
+                    tool="tcpdump", raw_output=text[:2000],
+                    source_type="primary", force_risk="High",
+                    ip="", port="", output_file=str(cap))
+            elif access_obtained and not summ["eapol_seen"]:
+                self.ctx.findings.create(
+                    ctx=self.ctx,
+                    title=f"Wired Network Access Not Gated by 802.1X / NAC — {self.ctx.instance_key}",
+                    description=(
+                        "No EAPOL/802.1X traffic was observed on the port and the unauthenticated "
+                        "Gearbox test device obtained network access to live hosts. The wired port "
+                        "enforces no network access control, so any device physically connected to "
+                        "a wall jack or a device's network port joins the segment and can reach "
+                        "clinical systems. Deploy 802.1X (or at minimum MAB with an allow-list) on "
+                        "all access ports, and physically secure exposed jacks."),
+                    tool="tcpdump", raw_output=text[:2000],
+                    source_type="primary", force_risk="High",
+                    ip="", port="", output_file=str(cap))
+            elif not access_obtained and summ["request_identity_seen"]:
+                self._observe(
+                    title=f"802.1X Appears Enforced (No Unauthenticated Access) — {self.ctx.instance_key}",
+                    description=("EAP Request-Identity was seen and the test device did not obtain "
+                                 "access to any hosts — 802.1X appears to be enforcing a closed port."),
+                    tool="tcpdump", output_file=str(cap), risk="Informational")
+            self._mark_connected_photo_na("NAC check runs over the network — no tool connected")
+            self._mark_complete(
+                f"NAC/802.1X: eapol={summ['eapol_seen']} reqid={summ['request_identity_seen']} "
+                f"access={'yes' if access_obtained else 'no'}")
+        except Exception as e:
+            self.ctx.logger.error(f"NAC assessment failed: {e}", exc=e, tool="tcpdump")
+            self._mark_error(str(e))
+
 
 class TrafficCollectorModule(BaseModule):
     name            = "TrafficCollector"
@@ -21768,6 +21872,7 @@ _MODULE_REGISTRY: dict[str, type] = {
     "Hl7Mllp":          Hl7MllpModule,
     "Fhir":             FhirModule,
     "PoctTcp":          PoctTcpModule,
+    "NacAssess":        NacAssessModule,
     "UsbPower":         UsbPowerModule,
     "Keyboard":         KeyboardModule,
     "KeyCombos":        KeyCombosModule,

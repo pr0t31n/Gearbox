@@ -535,6 +535,8 @@ INTERFACE_MODULES: dict[str, list[str]] = {
     "RFID":         ["Photo", "RFIDSniff", "RFIDReplay", "RFIDDeepRead"],
     "JTAG":         ["Photo", "JtagConnectorId", "JtagPinDiscovery", "JtagProtocolId", "JtagDetect"],
     "UART":         ["Photo", "UartPinId", "SerialConsoleLogin"],
+    "I2C":          ["Photo", "I2cPinId", "I2cScan"],
+    "SD":           ["Photo", "SdIdentify", "SdCardExam"],
     "Storage":      ["Photo", "FlashChipId", "SpiFlashDump", "FirmwareAnalysis"],
     "HMI":          ["Photo", "HmiKioskBreakout", "HmiHiddenMenu", "HmiLockBypass",
                      "HmiTouchInjection", "HmiTapjacking"],
@@ -23443,6 +23445,663 @@ class Rj45MediaCheckModule(BaseModule):
             self._mark_error(str(e))
 
 
+# ===========================================================================
+# I2C bus analysis — pure predicates + operator / semi-automated modules
+# (2026-12-10 — I2C and SD/MicroSD interface build-out)
+# ===========================================================================
+
+_I2C_KNOWN_ADDR = {
+    0x50: ("Config / SPD EEPROM",  "24Cxx / AT24 / SPD"),
+    0x51: ("Config EEPROM",        "24Cxx"),
+    0x52: ("Config EEPROM",        "24Cxx"),
+    0x53: ("Config EEPROM",        "24Cxx"),
+    0x54: ("Config EEPROM",        "24Cxx"),
+    0x55: ("Config EEPROM",        "24Cxx"),
+    0x56: ("Config EEPROM",        "24Cxx"),
+    0x57: ("Config EEPROM",        "24Cxx"),
+    0x68: ("RTC / IMU",            "DS1307 / DS3231 RTC or MPU-6050 IMU"),
+    0x69: ("IMU / RTC",            "MPU-6050 / DS1337"),
+    0x48: ("Temp sensor / ADC",    "LM75 / ADS1115 / PCF8591"),
+    0x49: ("Temp sensor / ADC",    "LM75 / ADS1115"),
+    0x40: ("Power / PWM / sensor", "INA219 / PCA9685 / HTU21D"),
+    0x1d: ("Accelerometer",        "ADXL345 / LIS3DH"),
+    0x3c: ("OLED display",         "SSD1306"),
+    0x3d: ("OLED display",         "SSD1306"),
+    0x76: ("Pressure/temp sensor", "BMP280 / BME280"),
+    0x77: ("Pressure/temp sensor", "BMP180 / BME280"),
+    0x20: ("GPIO expander",        "PCF8574 / MCP23017"),
+    0x21: ("GPIO expander",        "PCF8574 / MCP23017"),
+    0x36: ("Fuel gauge",           "MAX17048"),
+}
+
+
+def _i2c_classify_addr(addr: int) -> tuple:
+    """Map a 7-bit I2C address to (role, likely-part-family)."""
+    if addr in _I2C_KNOWN_ADDR:
+        return _I2C_KNOWN_ADDR[addr]
+    if 0x50 <= addr <= 0x57:
+        return ("Config EEPROM (likely)", "24Cxx family")
+    return ("Unidentified device", "")
+
+
+def _i2c_parse_buslist(text: str) -> list:
+    """Parse `i2cdetect -l` -> [{'bus':int,'type':str,'name':str}] sorted by bus.
+
+    Fields are tab-separated (canonical) or padded with runs of 2+ spaces:
+    'i2c-0 <tab> i2c <tab> <adapter name> <tab> I2C adapter'. The 3rd field is
+    the human adapter name; the trailing functionality column is dropped."""
+    buses = []
+    for line in (text or "").splitlines():
+        line = line.rstrip()
+        m = re.match(r'i2c-(\d+)\b', line)
+        if not m:
+            continue
+        fields = [f.strip() for f in re.split(r'\t+|\s{2,}', line) if f.strip()]
+        buses.append({"bus": int(m.group(1)),
+                      "type": fields[1] if len(fields) > 1 else "",
+                      "name": fields[2] if len(fields) > 2 else ""})
+    return sorted(buses, key=lambda b: b["bus"])
+
+
+def _i2c_parse_detect(text: str) -> list:
+    """Parse an `i2cdetect -y -r N` address grid into sorted 7-bit addresses.
+
+    Each cell is a fixed 3-char column (' XX' / ' --' / ' UU'); the address is
+    the row base plus the column index, so both printed-hex and driver-bound
+    'UU' cells are captured regardless of leading-space alignment."""
+    addrs = []
+    for line in (text or "").splitlines():
+        m = re.match(r'([0-9a-fA-F]{2}):(.*)', line)
+        if not m:
+            continue
+        base = int(m.group(1), 16)
+        rest = m.group(2)
+        for col in range(16):
+            cell = rest[col * 3:col * 3 + 3].strip()
+            if cell in ("", "--"):
+                continue
+            if cell.upper() == "UU" or re.fullmatch(r'[0-9a-fA-F]{2}', cell):
+                addrs.append(base + col)
+    return sorted(a for a in set(addrs) if 0x03 <= a <= 0x77)
+
+
+class I2cPinIdModule(BaseModule):
+    name        = "I2cPinId"
+    description = "Identify I2C SDA/SCL/VCC/GND pads, bus voltage and pull-ups before probing"
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            self._operator_identify(
+                subject="I2C pinout, bus voltage & pull-ups",
+                choices=[
+                    "3.3V I2C (SDA/SCL + pull-ups found)",
+                    "1.8V I2C",
+                    "5V I2C",
+                    "Pads found but SDA/SCL not yet resolved",
+                    "Labelled header (I2C / SDA / SCL)",
+                ],
+                walkthrough=(
+                    "Identify an I2C bus before clipping an adapter on — a wrong level or a "
+                    "swapped SDA/SCL can corrupt the bus.\n"
+                    "  1. Look for a 4-pad group near an EEPROM/sensor/SoC (SDA/SCL/VCC/GND), or "
+                    "test pads beside a 24Cxx SOIC-8.\n"
+                    "  2. UNPOWERED: find GND (continuity to ground plane) and VCC.\n"
+                    "  3. Powered & idle: SDA and SCL both idle HIGH at the bus rail through the "
+                    "pull-ups — meter the rail to set the LEVEL (1.8 / 3.3 / 5 V). Never clip a "
+                    "5V adapter onto a 1.8V bus.\n"
+                    "  4. SCL is the clock (toggles only during a transfer); SDA carries data. A "
+                    "scope/logic-analyser on a transfer separates them, or confirm with "
+                    "'i2cdetect' once the adapter is on.\n"
+                    "  5. Confirm pull-ups (a few k to Vcc); a bus with none is likely not the "
+                    "active I2C or needs external pull-ups."),
+                references=[
+                    "24Cxx EEPROM datasheet (SDA pin5 / SCL pin6 on SOIC-8)",
+                    "I2C pull-ups 1.8-10k to Vcc; SCL=clock, SDA=data"],
+                allow_file=True)
+            self._mark_complete("I2C pinout/level/pull-up identification recorded")
+        except Exception as e:
+            self._mark_error(str(e))
+
+
+class I2cScanModule(BaseModule):
+    name        = "I2cScan"
+    description = "Enumerate I2C bus devices (read-only) and, if authorised, read a config EEPROM"
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            import shutil as _shu, subprocess as _sp, glob as _glob
+            out_dir = self.ctx.instance_dir / self.name
+            out_dir.mkdir(parents=True, exist_ok=True)
+
+            if not _IS_LINUX:
+                rf = out_dir / f"{self.ctx.file_prefix}_i2c_buses.txt"
+                rf.write_text("I2C enumeration requires Linux i2c-dev — not this OS.\n")
+                self._observe(
+                    title=f"I2C scan SKIPPED — requires Linux i2c-dev — {self.ctx.instance_key}",
+                    description="i2c-tools / i2c-dev are Linux-only; run from the Linux tester.",
+                    tool="i2cdetect", output_file=str(rf), risk="Informational")
+                self._mark_connected_photo_na("I2C requires Linux i2c-dev")
+                self._mark_complete("I2C scan SKIPPED — not Linux")
+                return
+
+            if not _shu.which("i2cdetect"):
+                _hw_ensure_cli("i2cdetect", apt="i2c-tools", context="i2c")
+            if not _shu.which("i2cdetect"):
+                rf = out_dir / f"{self.ctx.file_prefix}_i2c_buses.txt"
+                rf.write_text("i2c-tools (i2cdetect) not installed — cannot enumerate.\n")
+                self._observe(
+                    title=f"I2C scan SKIPPED — i2c-tools not installed — {self.ctx.instance_key}",
+                    description="Install i2c-tools (apt install i2c-tools) and re-run.",
+                    tool="i2cdetect", output_file=str(rf), risk="Informational")
+                self._mark_connected_photo_na("i2c-tools unavailable")
+                self._mark_complete("I2C scan SKIPPED — i2c-tools missing")
+                return
+
+            # Detect-first: clip a USB-I2C adapter (CH341A/FT2232/Bus Pirate) onto the
+            # bus, mandatory photo. The adapter presents a new /dev/i2c-* bus.
+            _ensure_i2c_dev()
+            desc = self._acquire_hardware(
+                kind="USB-I2C adapter",
+                kinds={"spi", "jtag"},
+                probe=lambda: bool(_glob.glob("/dev/i2c-*")),
+                connect_hint=(
+                    "Clip a USB-I2C adapter (CH341A, FT2232/Tigard, or Bus Pirate) onto the "
+                    f"device SDA/SCL at [{self.ctx.instance_loc}]. Match the bus voltage you "
+                    "identified (do not drive a 1.8V bus at 3.3V)."),
+                photo_subject=f"USB-I2C adapter clipped to the bus at [{self.ctx.instance_loc}]",
+                timeout=180)
+            if not desc:
+                self._mark_skipped("No I2C adapter connected (operator skipped)")
+                return
+
+            buslist = ""
+            try:
+                buslist = _sp.run(["i2cdetect", "-l"], capture_output=True,
+                                  text=True, timeout=10).stdout
+            except Exception:
+                pass
+            buses = _i2c_parse_buslist(buslist)
+            busfile = out_dir / f"{self.ctx.file_prefix}_i2c_buses.txt"
+            busfile.write_text(f"-- i2cdetect -l --\n{buslist}\n", encoding="utf-8")
+            if not buses:
+                self._observe(
+                    title=f"No I2C buses present — {self.ctx.instance_key}",
+                    description=("No /dev/i2c-* buses were found even after loading i2c-dev. "
+                                 "Confirm the adapter enumerated and re-run."),
+                    tool="i2cdetect", output_file=str(busfile), risk="Informational")
+                self._mark_complete("I2C scan — no buses")
+                return
+
+            # Operator selects the DUT bus — NEVER blind-probe the tester's own internal
+            # SMBus / DDC buses, which can disrupt host hardware.
+            opts = [f"i2c-{b['bus']}: {b['name']}" for b in buses]
+            choice = (self._prompt(
+                "Select the I2C bus that is the ADAPTER on the device under test "
+                "(do NOT pick a host/internal SMBus):",
+                options=opts, prompt_type="choice", skippable=False) or "")
+            mb = re.search(r'i2c-(\d+)', choice)
+            if not mb:
+                self._mark_skipped("No DUT I2C bus selected")
+                return
+            bus = int(mb.group(1))
+
+            # Patient-safety / bus-integrity gate: a read probe still addresses every
+            # device on the live bus, and i2cdetect's man page warns it can disrupt a bus.
+            gate = (self._prompt(
+                "I2C address probing puts traffic on the live bus and can disrupt some "
+                "devices. Confirm the device is authorised for testing and in a SAFE, "
+                "NON-CLINICAL state before probing:",
+                options=["Yes — authorised & safe — probe (read method)",
+                         "No — skip the active probe"],
+                prompt_type="choice", skippable=False) or "")
+            if not gate.lower().startswith("yes"):
+                self._mark_skipped("Operator declined the I2C active-probe safety gate")
+                return
+
+            # Read-only enumeration: -r uses SMBus read-byte (safer than quick-write).
+            grid = ""
+            try:
+                grid = _sp.run(["i2cdetect", "-y", "-r", str(bus)],
+                               capture_output=True, text=True, timeout=30).stdout
+            except Exception as e:
+                self._mark_error(f"i2cdetect failed on bus {bus}: {e}")
+                return
+            addrs = _i2c_parse_detect(grid)
+            gridfile = out_dir / f"{self.ctx.file_prefix}_i2cdetect_bus{bus}.txt"
+            lines = [f"-- i2cdetect -y -r {bus} --", grid, "", "-- classified --"]
+            eeproms = []
+            for a in addrs:
+                role, fam = _i2c_classify_addr(a)
+                lines.append(f"  0x{a:02x}  {role}  [{fam}]")
+                if 0x50 <= a <= 0x57:
+                    eeproms.append(a)
+            gridfile.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+            if not addrs:
+                self._observe(
+                    title=f"I2C bus {bus} — no devices responded — {self.ctx.instance_key}",
+                    description=("A read-only i2cdetect found no addresses. The bus may be "
+                                 "idle, mis-wired, or at a different voltage."),
+                    tool="i2cdetect", output_file=str(gridfile), risk="Informational")
+                self._mark_complete(f"I2C scan — bus {bus}, no devices")
+                return
+
+            addr_s = ", ".join(f"0x{a:02x}" for a in addrs)
+            self._observe(
+                title=f"I2C bus {bus}: {len(addrs)} device(s) enumerated — {self.ctx.instance_key}",
+                description=(f"Read-only I2C enumeration on bus {bus} found: {addr_s}.\n"
+                             + "\n".join(l for l in lines if l.startswith("  0x"))),
+                tool="i2cdetect", output_file=str(gridfile),
+                output_text=grid[:1500], risk="Informational")
+
+            # Optional, separately-gated config-EEPROM read (read-only; data at rest).
+            for a in eeproms:
+                g2 = (self._prompt(
+                    f"A likely configuration EEPROM responded at 0x{a:02x} on bus {bus}. "
+                    "Read it (read-only) to check for unencrypted config/calibration/keys "
+                    "at rest?",
+                    options=[f"Yes — dump 0x{a:02x} (read-only)", "No — skip"],
+                    prompt_type="choice", skippable=False) or "")
+                if not g2.lower().startswith("yes"):
+                    continue
+                dump = ""
+                try:
+                    dump = _sp.run(["i2cdump", "-y", str(bus), f"0x{a:02x}", "b"],
+                                   capture_output=True, text=True, timeout=30).stdout
+                except Exception:
+                    dump = "(i2cdump failed or not permitted)"
+                ef = out_dir / f"{self.ctx.file_prefix}_i2c_eeprom_bus{bus}_0x{a:02x}.txt"
+                ef.write_text(f"-- i2cdump -y {bus} 0x{a:02x} b --\n{dump}\n", encoding="utf-8")
+                self.ctx.findings.create(
+                    ctx=self.ctx,
+                    title=f"I2C Configuration EEPROM Readable at 0x{a:02x} — {self.ctx.instance_key}",
+                    description=(
+                        f"A configuration EEPROM at I2C address 0x{a:02x} (bus {bus}) is "
+                        "readable over the exposed bus. Such EEPROMs commonly hold device "
+                        "configuration, calibration constants, serial numbers, or — worst "
+                        "case — secrets/keys, with no access control. Review the dump for "
+                        "sensitive data at rest; if present, move secrets off the bus or "
+                        "encrypt them, and restrict physical access to the bus."),
+                    tool="i2cdump", raw_output=dump[:2000], source_type="primary",
+                    force_risk="Medium", ip="", port=str(self.ctx.instance_loc),
+                    output_file=str(ef))
+
+            self._mark_complete(f"I2C scan — bus {bus}: {len(addrs)} device(s)")
+        except Exception as e:
+            self._mark_error(str(e))
+
+
+# ===========================================================================
+# SD / MicroSD / eMMC analysis — pure predicates + modules
+# ===========================================================================
+
+_SD_MANFID = {
+    0x01: "Panasonic", 0x02: "Toshiba", 0x03: "SanDisk", 0x11: "Toshiba",
+    0x12: "Micron", 0x15: "Samsung", 0x1b: "Samsung", 0x1d: "ADATA",
+    0x27: "Phison", 0x28: "Lexar", 0x31: "Silicon Power", 0x41: "Kingston",
+    0x74: "Transcend", 0x76: "Patriot", 0x82: "Sony", 0x9c: "Angelbird/Hoodman",
+}
+
+
+def _sd_decode_cid(cid_hex: str) -> dict:
+    """Decode a 16-byte SD CID register (32 hex chars). SD layout:
+    MID[127:120] OID[119:104] PNM[103:64] PRV[63:56] PSN[55:24] MDT[19:8]."""
+    h = re.sub(r'[^0-9a-fA-F]', '', cid_hex or "")
+    if len(h) != 32:
+        return {}
+    try:
+        b = bytes.fromhex(h)
+    except ValueError:
+        return {}
+    mid = b[0]
+    oid = b[1:3].decode("ascii", "replace").strip("\x00 ")
+    pnm = b[3:8].decode("ascii", "replace").strip("\x00 ").strip()
+    prv = f"{b[8] >> 4}.{b[8] & 0x0f}"
+    psn = int.from_bytes(b[9:13], "big")
+    mdt = ((b[13] & 0x0f) << 8) | b[14]
+    year = 2000 + (mdt >> 4)
+    month = mdt & 0x0f
+    return {"manufacturer": _SD_MANFID.get(mid, f"0x{mid:02x}"),
+            "oem": oid, "product": pnm, "revision": prv,
+            "serial": f"{psn:08x}",
+            "date": (f"{year}-{month:02d}" if 1 <= month <= 12 else str(year))}
+
+
+def _sd_classify(sysfs: dict) -> dict:
+    """Classify an mmc device from its sysfs fields -> kind / removable / storage."""
+    typ = (sysfs.get("type") or "").strip().upper()
+    kind = {"SD": "SD / microSD card", "MMC": "eMMC / MMC",
+            "SDIO": "SDIO peripheral"}.get(typ, typ or "unknown")
+    removable = str(sysfs.get("removable", "")).strip()
+    is_removable = removable == "1" or typ == "SD"
+    roles = [kind]
+    if typ == "SDIO":
+        roles.append("non-storage function on the SD bus (e.g. WiFi/BT)")
+    return {"kind": kind, "type": typ, "removable": is_removable,
+            "storage": typ in ("SD", "MMC", ""), "roles": roles,
+            "name": (sysfs.get("name") or "").strip()}
+
+
+_SD_SENSITIVE = [
+    ("firmware image",          r'\.(bin|img|hex|fw|dfu|upd|rom|elf|srec)$'),
+    ("private key / secret",    r'(id_rsa|id_ed25519|\.pem$|\.key$|\.pfx$|\.p12$|privatekey|secret)'),
+    ("credential / config",     r'(shadow|/passwd$|\.htpasswd|credentials|\.env$|wpa_supplicant|config\.(xml|json|ini|cfg|yaml|yml))'),
+    ("certificate",             r'\.(crt|cer|der|p7b)$'),
+    ("database",                r'\.(db|sqlite|sqlite3|sql|mdb)$'),
+    ("log",                     r'\.(log|evt|journal)$'),
+    ("patient / PHI indicator", r'(patient|\bphi\b|dicom|\.dcm$|hl7|\bmrn\b|\bdob\b|clinical|ecg|spo2|glucose)'),
+    ("backup / archive",        r'\.(bak|tar|gz|tgz|zip|7z|dd)$'),
+    ("script / executable",     r'\.(sh|py|exe|bat|ps1|cgi)$'),
+]
+
+
+def _sd_triage_listing(paths) -> dict:
+    """Flag sensitive artefacts in an iterable of file paths (data-at-rest triage)."""
+    found: dict = {}
+    for p in paths:
+        low = str(p).lower()
+        for label, pat in _SD_SENSITIVE:
+            if re.search(pat, low):
+                found.setdefault(label, [])
+                if len(found[label]) < 25:
+                    found[label].append(str(p))
+    return found
+
+
+class SdIdentifyModule(BaseModule):
+    name        = "SdIdentify"
+    description = "Identify an SD/microSD/eMMC card or SDIO peripheral (type, CID, removability)"
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            import glob as _glob
+            out_dir = self.ctx.instance_dir / self.name
+            out_dir.mkdir(parents=True, exist_ok=True)
+            rf = out_dir / f"{self.ctx.file_prefix}_sd_identify.txt"
+
+            blocks = sorted(_glob.glob("/sys/block/mmcblk*")) if _IS_LINUX else []
+            cards = []
+            for bp in blocks:
+                dev = os.path.basename(bp)
+                ddir = os.path.join(bp, "device")
+
+                def _rd(n, _d=ddir):
+                    try:
+                        return open(os.path.join(_d, n)).read().strip()
+                    except Exception:
+                        return ""
+                sysfs = {"type": _rd("type"), "name": _rd("name"),
+                         "cid": _rd("cid"), "manfid": _rd("manfid"),
+                         "oemid": _rd("oemid"), "serial": _rd("serial"),
+                         "date": _rd("date")}
+                try:
+                    sysfs["removable"] = open(
+                        os.path.join(bp, "removable")).read().strip()
+                except Exception:
+                    sysfs["removable"] = ""
+                cards.append((dev, sysfs, _sd_classify(sysfs),
+                              _sd_decode_cid(sysfs.get("cid", ""))))
+
+            if not cards:
+                # No mmc device bound — fall back to operator identification.
+                rf.write_text("No /sys/block/mmcblk* device present on this tester.\n")
+                res = self._operator_identify(
+                    subject="SD / microSD / eMMC card type & removability",
+                    choices=[
+                        "Removable microSD in a slot",
+                        "Removable full-size SD in a slot",
+                        "Soldered eMMC (BGA, non-removable)",
+                        "SDIO peripheral (e.g. WiFi) on SD bus",
+                        "SD slot present but empty",
+                    ],
+                    walkthrough=(
+                        "No card enumerated on this tester. Characterise the device's SD "
+                        "interface by inspection:\n"
+                        "  1. Push-push microSD/SD slot (removable) or a soldered BGA eMMC "
+                        "(non-removable)?\n"
+                        "  2. If removable, eject the card and read it in a USB reader on this "
+                        "tester, then run SdCardExam.\n"
+                        "  3. An SD-form module that is WiFi/BT is an SDIO peripheral, not "
+                        "storage.\n"
+                        "  4. Note markings (capacity, class, manufacturer) and whether the "
+                        "slot is reachable without opening the enclosure."),
+                    references=[
+                        "SD CID register (manufacturer/OEM/serial/date)",
+                        "SDIO vs SD-storage: SDIO exposes a function, not a filesystem"],
+                    allow_file=True)
+                self._mark_complete(
+                    f"SD identification recorded ({res.get('category') or 'noted'})")
+                return
+
+            lines = []
+            for dev, sysfs, cls, cid in cards:
+                lines.append(f"/dev/{dev}: {cls['kind']} (type={cls['type'] or '?'}, "
+                             f"removable={cls['removable']})")
+                lines.append(f"  name={sysfs.get('name')} manfid={sysfs.get('manfid')} "
+                             f"oemid={sysfs.get('oemid')} serial={sysfs.get('serial')} "
+                             f"date={sysfs.get('date')}")
+                if cid:
+                    lines.append(f"  CID-decoded: mfr={cid.get('manufacturer')} "
+                                 f"product={cid.get('product')} rev={cid.get('revision')} "
+                                 f"sn={cid.get('serial')} made={cid.get('date')}")
+            rf.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+            kinds = ", ".join(sorted({c[2]["kind"] for c in cards}))
+            self._observe(
+                title=f"SD/MMC interface: {kinds} — {self.ctx.instance_key}",
+                description="SD/MMC device(s) identified:\n" + "\n".join(lines[:16]),
+                tool="sysfs/mmc", output_file=str(rf),
+                output_text="\n".join(lines)[:1500], risk="Informational")
+
+            if any(c[2]["removable"] and c[2]["storage"] for c in cards):
+                self._observe(
+                    title=f"Removable SD/microSD storage present — examine at rest — {self.ctx.instance_key}",
+                    description=("At least one removable SD/microSD card is present. Removable "
+                                 "media frequently carries firmware, logs, configuration or "
+                                 "PHI with no encryption. Examine it read-only under "
+                                 "SdCardExam."),
+                    tool="sysfs/mmc", output_file=str(rf), risk="Informational")
+            self._mark_complete(f"SD identify — {kinds}")
+        except Exception as e:
+            self._mark_error(str(e))
+
+
+class SdCardExamModule(BaseModule):
+    name        = "SdCardExam"
+    description = "Read-only forensic triage of a removable SD/microSD card (data at rest)"
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            import shutil as _shu, subprocess as _sp, glob as _glob, tempfile as _tf
+            out_dir = self.ctx.instance_dir / self.name
+            out_dir.mkdir(parents=True, exist_ok=True)
+
+            if not _IS_LINUX:
+                rf = out_dir / f"{self.ctx.file_prefix}_sd_listing.txt"
+                rf.write_text("SD card exam requires Linux (read-only mount) — not this OS.\n")
+                self._observe(
+                    title=f"SD card exam SKIPPED — requires Linux — {self.ctx.instance_key}",
+                    description="Run the read-only SD exam from the Linux tester.",
+                    tool="mount", output_file=str(rf), risk="Informational")
+                self._mark_connected_photo_na("SD exam requires Linux")
+                self._mark_complete("SD exam SKIPPED — not Linux")
+                return
+
+            def _removable_block():
+                devs = sorted(_glob.glob("/dev/mmcblk[0-9]"))
+                for bp in sorted(_glob.glob("/sys/block/sd*")):
+                    try:
+                        if open(os.path.join(bp, "removable")).read().strip() == "1":
+                            devs.append("/dev/" + os.path.basename(bp))
+                    except Exception:
+                        pass
+                return sorted(set(devs))
+
+            desc = self._acquire_hardware(
+                kind="SD/microSD card (in a USB reader or the tester's slot)",
+                probe=lambda: bool(_removable_block()),
+                connect_hint=(
+                    "Insert the device's SD/microSD card into a USB card reader on this "
+                    "tester (or the tester's own slot). The card is examined READ-ONLY; it "
+                    "is not written."),
+                photo_subject="SD/microSD card + reader connected to the tester",
+                timeout=180)
+            if not desc:
+                self._mark_skipped("No SD card / reader connected (operator skipped)")
+                return
+
+            blocks = _removable_block()
+            if not blocks:
+                self._mark_skipped("No removable SD/MMC block device appeared")
+                return
+            dev = blocks[0]
+
+            # Authorisation gate (read-only, but still accessing device data at rest).
+            gate = (self._prompt(
+                f"Examine {dev} READ-ONLY for data at rest? Confirm this card is in scope "
+                "and authorised for examination:",
+                options=[f"Yes — examine {dev} read-only", "No — skip"],
+                prompt_type="choice", skippable=False) or "")
+            if not gate.lower().startswith("yes"):
+                self._mark_skipped("Operator declined the SD exam authorisation gate")
+                return
+
+            lsblk = blkid = ""
+            try:
+                lsblk = _sp.run(["lsblk", "-f", "-b", dev], capture_output=True,
+                                text=True, timeout=15).stdout
+            except Exception:
+                pass
+            try:
+                blkid = _sp.run(["blkid"], capture_output=True, text=True,
+                                timeout=15).stdout
+            except Exception:
+                pass
+
+            parts = (sorted(_glob.glob(dev + "p[0-9]*"))
+                     or sorted(_glob.glob(dev + "[0-9]*")) or [dev])
+            all_files = []        # sized, for the human listing
+            triage_paths = []     # clean paths, for extension-anchored triage
+            mount_root = Path(_tf.mkdtemp(prefix="gbsd_"))
+            mounted = []
+            try:
+                for part in parts:
+                    mp = mount_root / os.path.basename(part)
+                    mp.mkdir(parents=True, exist_ok=True)
+                    ok = False
+                    try:
+                        r = _sp.run(["mount", "-o", "ro,noexec,nosuid,nodev",
+                                     part, str(mp)], capture_output=True,
+                                    text=True, timeout=20)
+                        ok = r.returncode == 0
+                    except Exception:
+                        ok = False
+                    if not ok:
+                        continue
+                    mounted.append(str(mp))
+                    for root, _dirs, files in os.walk(str(mp)):
+                        for fn in files:
+                            full = os.path.join(root, fn)
+                            rel = os.path.relpath(full, str(mp))
+                            try:
+                                sz = os.path.getsize(full)
+                            except Exception:
+                                sz = -1
+                            all_files.append(f"{os.path.basename(part)}:{rel} ({sz})")
+                            triage_paths.append(f"{os.path.basename(part)}:{rel}")
+            finally:
+                for mp in mounted:
+                    try:
+                        _sp.run(["umount", mp], capture_output=True, timeout=20)
+                    except Exception:
+                        pass
+                _shu.rmtree(mount_root, ignore_errors=True)
+
+            listing = out_dir / f"{self.ctx.file_prefix}_sd_listing.txt"
+            listing.write_text(
+                f"device={dev}\n\n-- lsblk -f --\n{lsblk}\n-- blkid --\n{blkid}\n"
+                f"-- files ({len(all_files)}) --\n" + "\n".join(all_files[:5000]) + "\n",
+                encoding="utf-8")
+
+            triage = _sd_triage_listing(triage_paths)
+            tfile = out_dir / f"{self.ctx.file_prefix}_sd_triage.txt"
+            tlines = []
+            for label, hits in triage.items():
+                tlines.append(f"[{label}] {len(hits)} match(es):")
+                tlines += [f"  {h}" for h in hits]
+            tfile.write_text(
+                ("\n".join(tlines) + "\n") if tlines
+                else "(no sensitive artefacts matched)\n", encoding="utf-8")
+
+            if not mounted:
+                self._observe(
+                    title=f"SD card {dev} present but not mountable here — {self.ctx.instance_key}",
+                    description=("The card's filesystem(s) could not be read-only mounted on "
+                                 "this tester (unknown/encrypted/proprietary FS). Note the "
+                                 "blkid types; a raw image may still be analysable offline."),
+                    tool="mount", output_file=str(listing), risk="Informational")
+                self._mark_complete(f"SD exam — {dev} not mountable")
+                return
+
+            self._observe(
+                title=f"SD card {dev}: {len(all_files)} file(s) readable at rest — {self.ctx.instance_key}",
+                description=(f"Read-only exam of {dev} mounted {len(mounted)} filesystem(s) and "
+                             f"enumerated {len(all_files)} files. See listing + triage."),
+                tool="mount", output_file=str(listing), risk="Informational")
+
+            if triage:
+                cats = ", ".join(triage.keys())
+                phi = any(("PHI" in k or "patient" in k) for k in triage)
+                self.ctx.findings.create(
+                    ctx=self.ctx,
+                    title=f"Unencrypted Sensitive Data at Rest on Removable SD Card ({dev}) — {self.ctx.instance_key}",
+                    description=(
+                        f"The removable SD/microSD card {dev} mounted read-only with NO disk "
+                        f"encryption, exposing: {cats}. Removable media pulled from a device "
+                        "can be read on any host, so firmware, credentials, configuration, "
+                        f"logs{' or PHI' if phi else ''} stored unencrypted are disclosed to "
+                        "anyone with brief physical access. Encrypt data at rest (or the whole "
+                        "card), remove secrets/keys from removable media, and tamper-protect "
+                        "the card slot. See the triage file for matched artefacts."),
+                    tool="mount+triage", raw_output="\n".join(tlines)[:2500],
+                    source_type="primary", force_risk="High" if phi else "Medium",
+                    ip="", port=str(self.ctx.instance_loc), output_file=str(tfile))
+            else:
+                self._observe(
+                    title=f"SD card {dev}: no sensitive artefacts matched — {self.ctx.instance_key}",
+                    description=("Read-only triage matched no firmware/keys/PHI/credential "
+                                 "patterns. Manual review of the listing is still advised."),
+                    tool="triage", output_file=str(tfile), risk="Informational")
+
+            # Optional full read-only image for offline analysis (gated — can be large).
+            g2 = (self._prompt(
+                f"Capture a full READ-ONLY raw image of {dev} for offline analysis? "
+                "(can be large / slow)",
+                options=["Yes — dd image (read-only)", "No — skip imaging"],
+                prompt_type="choice", skippable=False) or "")
+            if g2.lower().startswith("yes"):
+                img = out_dir / f"{self.ctx.file_prefix}_sd_image.img"
+                try:
+                    _sp.run(["dd", f"if={dev}", f"of={img}", "bs=4M",
+                             "conv=noerror,sync"], capture_output=True,
+                            text=True, timeout=3600)
+                    self._observe(
+                        title=f"SD card raw image captured ({dev}) — {self.ctx.instance_key}",
+                        description=f"Read-only dd image written to {img} for offline analysis.",
+                        tool="dd", output_file=str(img), risk="Informational")
+                except Exception as e:
+                    self.ctx.logger.warn(f"dd imaging failed: {e}", tool=self.name)
+
+            self._mark_complete(f"SD exam — {dev}: {len(all_files)} files, "
+                                f"{len(triage)} sensitive categor(ies)")
+        except Exception as e:
+            self._mark_error(str(e))
+
+
 _MODULE_REGISTRY: dict[str, type] = {
     "Photo":            PhotoModule,
     "EthernetIface":    EthernetIfaceModule,
@@ -23505,6 +24164,11 @@ _MODULE_REGISTRY: dict[str, type] = {
     "Db9Identify":         Db9IdentifyModule,
     "UsbIdentify":         UsbIdentifyModule,
     "Rj45MediaCheck":      Rj45MediaCheckModule,
+    # 2026-12-10 — I2C and SD/MicroSD interface modules
+    "I2cPinId":            I2cPinIdModule,
+    "I2cScan":             I2cScanModule,
+    "SdIdentify":          SdIdentifyModule,
+    "SdCardExam":          SdCardExamModule,
     "SpiFlashDump":        SpiFlashDumpModule,
     "FirmwareAnalysis":    FirmwareAnalysisModule,
     "SerialConsoleLogin":  SerialConsoleLoginModule,

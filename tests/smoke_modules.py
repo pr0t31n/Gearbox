@@ -468,6 +468,58 @@ def cycle11_identification():
     check("rj45: carrier=0 -> no-carrier", gbx._rj45_link_state("0\n", "", "down") == "no-carrier")
     check("rj45: unknown when silent", gbx._rj45_link_state("", "", "") == "unknown")
 
+
+def cycle12_i2c_sd():
+    print("\n== Cycle 12: I2C + SD/MicroSD parsers ==")
+    # --- _i2c_classify_addr ---
+    check("i2c: 0x50 -> config EEPROM", gbx._i2c_classify_addr(0x50)[0].startswith("Config"))
+    check("i2c: 0x68 -> RTC/IMU", gbx._i2c_classify_addr(0x68)[0] == "RTC / IMU")
+    check("i2c: unknown addr labelled", gbx._i2c_classify_addr(0x0a)[0] == "Unidentified device")
+    # --- _i2c_parse_detect (grid incl. UU driver-bound + hex cells) ---
+    grid = (
+        "     0  1  2  3  4  5  6  7  8  9  a  b  c  d  e  f\n"
+        "00:                         -- -- -- -- -- -- -- --\n"
+        "10: -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- --\n"
+        "20: -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- --\n"
+        "30: -- -- -- -- -- -- -- -- -- -- -- -- UU -- -- --\n"
+        "40: -- -- -- -- -- -- -- -- 48 -- -- -- -- -- -- --\n"
+        "50: 50 -- -- -- -- -- -- 57 -- -- -- -- -- -- -- --\n"
+        "60: -- -- -- -- -- -- -- -- 68 -- -- -- -- -- -- --\n"
+        "70: -- -- -- -- -- -- -- --\n")
+    addrs = gbx._i2c_parse_detect(grid)
+    check("i2c: hex cells parsed (0x48/0x50/0x57/0x68)",
+          all(a in addrs for a in (0x48, 0x50, 0x57, 0x68)))
+    check("i2c: UU (driver-bound) parsed as 0x3c", 0x3c in addrs)
+    check("i2c: reserved 0x00-0x02 excluded", 0x00 not in addrs and 0x02 not in addrs)
+    check("i2c: empty grid -> no addrs", gbx._i2c_parse_detect("") == [])
+    # --- _i2c_parse_buslist (tab-separated) ---
+    bl = ("i2c-0\ti2c\tSynopsys DesignWare I2C adapter\tI2C adapter\n"
+          "i2c-1\ti2c\ti2c-tiny-usb at bus 1\tI2C adapter")
+    buses = gbx._i2c_parse_buslist(bl)
+    check("i2c: buslist bus numbers", [b["bus"] for b in buses] == [0, 1])
+    check("i2c: buslist name is 3rd field only",
+          buses[1]["name"] == "i2c-tiny-usb at bus 1")
+    # --- _sd_decode_cid ---
+    check("sd: short CID rejected", gbx._sd_decode_cid("0353445355") == {})
+    d = gbx._sd_decode_cid("035344535533324780a1b2c3d400e801")
+    check("sd: CID manufacturer SanDisk", d.get("manufacturer") == "SanDisk")
+    check("sd: CID product SU32G", d.get("product") == "SU32G")
+    check("sd: CID serial decoded", d.get("serial") == "a1b2c3d4")
+    # --- _sd_classify ---
+    check("sd: SD is removable", gbx._sd_classify({"type": "SD"})["removable"] is True)
+    check("sd: eMMC not removable",
+          gbx._sd_classify({"type": "MMC", "removable": "0"})["removable"] is False)
+    check("sd: SDIO is non-storage", gbx._sd_classify({"type": "SDIO"})["storage"] is False)
+    # --- _sd_triage_listing ---
+    tr = gbx._sd_triage_listing([
+        "p1:boot/firmware.bin", "p1:etc/shadow",
+        "p1:records/patient_vitals.dcm", "p1:readme.txt"])
+    check("sd triage: firmware flagged", "firmware image" in tr)
+    check("sd triage: credential flagged", "credential / config" in tr)
+    check("sd triage: PHI flagged", "patient / PHI indicator" in tr)
+    check("sd triage: benign file not flagged", "readme.txt" not in str(tr))
+
+
 if __name__ == "__main__":
     cycle0_predicates()
     cycle0_fhir_live()
@@ -484,6 +536,7 @@ if __name__ == "__main__":
     cycle9_os_enum()
     cycle10_openvas_parse()
     cycle11_identification()
+    cycle12_i2c_sd()
     print(f"\n==== SMOKE RESULT: {len(PASS)} passed, {len(FAIL)} failed ====")
     if FAIL:
         print("FAILURES:", FAIL); sys.exit(1)

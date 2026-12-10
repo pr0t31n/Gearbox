@@ -345,6 +345,39 @@ def cycle8_sdc():
     check("sdc: non-medical DPWS not flagged SDC", p and p[0]["is_sdc"] is False)
     check("sdc: empty xml -> []", gbx._sdc_parse_probematch("") == [])
 
+def cycle9_os_enum():
+    print("\n== Cycle 9: OS local-enumeration parser (_os_enum_findings) ==")
+    sample = (
+        "### UNAME\n"
+        "Linux dev 3.10.0-1160.el7.x86_64 #1 SMP x86_64 GNU/Linux\n"
+        "### ID\n"
+        "uid=1000(svc) gid=1000(svc) groups=1000(svc)\n"
+        "### SUDO\n"
+        "User svc may run the following commands:\n"
+        "    (ALL) NOPASSWD: /usr/bin/vim\n"
+        "### SUID\n"
+        "/usr/bin/vim\n"
+        "/usr/bin/sudo\n"
+        "/usr/bin/find\n"
+        "### WORLDWRITE\n"
+        "/etc/cron.d/backup\n"
+        "### CREDS\n"
+        "/etc/app/config.ini:db_password=SuperSecret123\n")
+    r = gbx._os_enum_findings(sample)
+    check("osenum: NOPASSWD sudo flagged", any("NOPASSWD" in f["title"] for f in r))
+    check("osenum: SUID vim flagged (GTFOBins)", any("vim" in f["title"] for f in r))
+    check("osenum: SUID find flagged (GTFOBins)", any("find" in f["title"] for f in r))
+    check("osenum: sudo binary NOT flagged as GTFOBins SUID",
+          not any(f["title"].endswith("— sudo") for f in r))
+    check("osenum: world-writable /etc flagged", any("World-Writable" in f["title"] for f in r))
+    check("osenum: cleartext secret flagged", any("Cleartext Secret" in f["title"] for f in r))
+    check("osenum: EOL kernel 3.x flagged", any("End-of-Life Linux Kernel" in f["title"] for f in r))
+    check("osenum: NO SHELL -> []", gbx._os_enum_findings("NO SHELL") == [])
+    check("osenum: empty -> []", gbx._os_enum_findings("") == [])
+    clean = ("### UNAME\nLinux x 6.6.0 #1 x86_64\n### SUDO\n(nothing)\n"
+             "### SUID\n/usr/bin/passwd\n/usr/bin/su\n### WORLDWRITE\n### CREDS\n")
+    check("osenum: clean host -> no findings", gbx._os_enum_findings(clean) == [])
+
 if __name__ == "__main__":
     cycle0_predicates()
     cycle0_fhir_live()
@@ -358,6 +391,7 @@ if __name__ == "__main__":
     cycle6_poct_tcp()
     cycle7_nac()
     cycle8_sdc()
+    cycle9_os_enum()
     print(f"\n==== SMOKE RESULT: {len(PASS)} passed, {len(FAIL)} failed ====")
     if FAIL:
         print("FAILURES:", FAIL); sys.exit(1)

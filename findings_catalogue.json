@@ -1,8 +1,8 @@
 {
   "version": "1.6.0",
   "tool": "gearbox",
-  "generated": "(complete: upgraded existing + scaffolded missing)",
-  "total": 254,
+  "generated": "2026-12-10T08:28:16",
+  "total": 273,
   "from_existing": 87,
   "newly_scaffolded": 166,
   "findings": [
@@ -13096,6 +13096,384 @@
       "_x_severity": "MEDIUM",
       "_x_references": [],
       "_x_remediation": "Confirm the SDC transport enforces TLS mutual authentication and restrict device discovery to the medical-device network."
+    },
+    {
+      "id": "GB-HMI-001",
+      "title": "HMI Kiosk Breakout — Escaped Locked Application",
+      "aliases": [],
+      "source_tools": [
+        "HmiKioskBreakoutModule"
+      ],
+      "risk": "HIGH",
+      "cwe": [
+        "CWE-284"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 6.8,
+      "cvss_vector": "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+      "remediation_brief": "Enforce a true single-app kiosk lockdown (disable gestures, notification shade, VT switch, function keys), disable unused dialogs, restrict USB HID, and remove accessibility shells.",
+      "description": "The device's kiosk/locked-app lockdown was bypassed from the touchscreen (and/or an attached USB keyboard), reaching the underlying OS, a shell, system settings, or another application context.",
+      "impact": "An unauthenticated local user escapes the clinical application whitelist and can tamper with configuration, access data, or establish persistence.",
+      "_x_category": "HMI / Touchscreen (Operator-Guided)",
+      "_x_severity": "HIGH"
+    },
+    {
+      "id": "GB-HMI-002",
+      "title": "HMI Hidden Service/Engineering Menu Accessible",
+      "aliases": [],
+      "source_tools": [
+        "HmiHiddenMenuModule"
+      ],
+      "risk": "HIGH",
+      "cwe": [
+        "CWE-1242"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 6.8,
+      "cvss_vector": "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+      "remediation_brief": "Require strong authentication for all service/engineering menus; remove or PIN-protect hidden gesture/code entry points; never ship default service PINs.",
+      "description": "An undocumented service/engineering/factory menu was reachable from the touchscreen without authorization.",
+      "impact": "Such menus expose firmware, network/credential configuration, calibration, factory reset, and unlock functions that bypass normal access control.",
+      "_x_category": "HMI / Touchscreen (Operator-Guided)",
+      "_x_severity": "HIGH"
+    },
+    {
+      "id": "GB-HMI-003",
+      "title": "HMI Screen-Lock / Session Bypass",
+      "aliases": [],
+      "source_tools": [
+        "HmiLockBypassModule"
+      ],
+      "risk": "HIGH",
+      "cwe": [
+        "CWE-287"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 6.1,
+      "cvss_vector": "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:L/A:N",
+      "remediation_brief": "Enforce idle/auto lock, strong non-default unlock codes, lock on badge/smartcard removal, and remove lock-screen-accessible functions.",
+      "description": "The device screen lock or session control was bypassed (weak/default code, missing idle lock, lock-screen-accessible functions, or smudge recovery).",
+      "impact": "An unauthenticated local user can operate the device.",
+      "_x_category": "HMI / Touchscreen (Operator-Guided)",
+      "_x_severity": "HIGH"
+    },
+    {
+      "id": "GB-HMI-004",
+      "title": "HMI Touch Injection / Ghost-Touch Susceptibility",
+      "aliases": [],
+      "source_tools": [
+        "HmiTouchInjectionModule"
+      ],
+      "risk": "HIGH",
+      "cwe": [
+        "CWE-345"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 5.3,
+      "cvss_vector": "CVSS:3.1/AV:P/AC:H/PR:N/UI:N/S:U/C:L/I:H/A:L",
+      "remediation_brief": "Shield the touch flex/controller, add touch-report integrity/anomaly detection, and physically protect the controller bus.",
+      "description": "The capacitive touch panel accepted injected or electromagnetically-induced ('ghost') touches, or its touch-controller bus was observable/injectable.",
+      "impact": "Unauthorized input can be delivered without physical contact or via bus tampering, potentially triggering unintended device actions.",
+      "_x_category": "HMI / Touchscreen (Operator-Guided)",
+      "_x_severity": "HIGH"
+    },
+    {
+      "id": "GB-HMI-005",
+      "title": "HMI Tapjacking / Overlay Hijack Possible",
+      "aliases": [],
+      "source_tools": [
+        "HmiTapjackingModule"
+      ],
+      "risk": "MEDIUM",
+      "cwe": [
+        "CWE-1021"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 5.0,
+      "cvss_vector": "CVSS:3.1/AV:P/AC:L/PR:N/UI:R/S:U/C:L/I:H/A:N",
+      "remediation_brief": "Set touch-obscured filtering on sensitive controls, restrict overlay permissions, and reject obscured touches on confirmations.",
+      "description": "Security-sensitive touchscreen confirmations are not protected against overlay/tapjacking.",
+      "impact": "A malicious overlay could obscure or redirect operator taps on sensitive actions (dosing, deletion, authentication).",
+      "_x_category": "HMI / Touchscreen (Operator-Guided)",
+      "_x_severity": "MEDIUM"
+    },
+    {
+      "id": "GB-OS-001",
+      "title": "OS Shell/Console Access Without Authorization",
+      "aliases": [],
+      "source_tools": [
+        "OsConsoleAccessModule"
+      ],
+      "risk": "CRITICAL",
+      "cwe": [
+        "CWE-306"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 7.6,
+      "cvss_vector": "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H",
+      "remediation_brief": "Password-protect the bootloader and recovery mode, disable single-user shells or require a root password, lock down serial consoles, and harden restricted shells.",
+      "description": "An OS shell or privileged console was obtained via a serial console, a bootloader cmdline edit (init=/bin/sh / single-user), an unprotected recovery mode, or a restricted-shell escape.",
+      "impact": "Authentication is bypassed and the attacker gains full control of the device operating system.",
+      "_x_category": "Operating System (Local, Operator-Guided)",
+      "_x_severity": "CRITICAL"
+    },
+    {
+      "id": "GB-OS-002",
+      "title": "OS Default / Bypassable Credentials",
+      "aliases": [],
+      "source_tools": [
+        "OsAuthBypassModule"
+      ],
+      "risk": "HIGH",
+      "cwe": [
+        "CWE-1392"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 6.8,
+      "cvss_vector": "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+      "remediation_brief": "Remove default and auto-login, force a credential change at commissioning, and gate reset-to-default behind physical authorization.",
+      "description": "OS authentication was bypassed or satisfied with default/known credentials (vendor defaults, auto-login, or reset-to-default).",
+      "impact": "Local access to the device OS is granted without legitimate credentials.",
+      "_x_category": "Operating System (Local, Operator-Guided)",
+      "_x_severity": "HIGH"
+    },
+    {
+      "id": "GB-OS-003",
+      "title": "OS Local Enumeration Captured",
+      "aliases": [],
+      "source_tools": [
+        "OsLocalEnumModule"
+      ],
+      "risk": "INFORMATIONAL",
+      "cwe": [],
+      "cve_examples": [],
+      "cvss_v3_base": 0.0,
+      "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:N",
+      "remediation_brief": "Review each parsed quick-win finding and apply OS hardening.",
+      "description": "Operator-run local OS enumeration output was captured and parsed for privilege-escalation and hygiene quick-wins.",
+      "impact": "Provides the evidence base for the local-hardening findings below.",
+      "_x_category": "Operating System (Local, Operator-Guided)",
+      "_x_severity": "INFORMATIONAL"
+    },
+    {
+      "id": "GB-OS-004",
+      "title": "Passwordless sudo (NOPASSWD)",
+      "aliases": [],
+      "source_tools": [
+        "OsLocalEnumModule"
+      ],
+      "risk": "HIGH",
+      "cwe": [
+        "CWE-250"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 7.8,
+      "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
+      "remediation_brief": "Remove NOPASSWD entries or scope them tightly to specific non-escalating commands.",
+      "description": "A user can run commands via sudo without a password (NOPASSWD).",
+      "impact": "A direct, reliable path to root for any local user or compromised service account.",
+      "_x_category": "Operating System (Local, Operator-Guided)",
+      "_x_severity": "HIGH"
+    },
+    {
+      "id": "GB-OS-005",
+      "title": "Abusable SUID-root Binary (GTFOBins)",
+      "aliases": [],
+      "source_tools": [
+        "OsLocalEnumModule"
+      ],
+      "risk": "HIGH",
+      "cwe": [
+        "CWE-732"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 7.8,
+      "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
+      "remediation_brief": "Remove the SUID bit from non-essential binaries and audit remaining SUID-root programs.",
+      "description": "A SUID-root binary with a known privilege-escalation path (GTFOBins) is present.",
+      "impact": "Any local user can escalate to root using the binary.",
+      "_x_category": "Operating System (Local, Operator-Guided)",
+      "_x_severity": "HIGH"
+    },
+    {
+      "id": "GB-OS-006",
+      "title": "World-Writable System Config",
+      "aliases": [],
+      "source_tools": [
+        "OsLocalEnumModule"
+      ],
+      "risk": "MEDIUM",
+      "cwe": [
+        "CWE-732"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 5.5,
+      "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N",
+      "remediation_brief": "Correct permissions so system configuration is writable only by root.",
+      "description": "A world-writable file under /etc can be modified by any local user.",
+      "impact": "Local users can tamper with system configuration, potentially leading to privilege escalation or denial of service.",
+      "_x_category": "Operating System (Local, Operator-Guided)",
+      "_x_severity": "MEDIUM"
+    },
+    {
+      "id": "GB-OS-007",
+      "title": "Cleartext Secret in System Config",
+      "aliases": [],
+      "source_tools": [
+        "OsLocalEnumModule"
+      ],
+      "risk": "HIGH",
+      "cwe": [
+        "CWE-312"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 7.1,
+      "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:L/A:N",
+      "remediation_brief": "Remove cleartext secrets; use a secrets store or root-only protected files with least privilege.",
+      "description": "A credential or secret appears in cleartext in a system configuration file.",
+      "impact": "Local users or an attacker with file access recover credentials for lateral movement or data access.",
+      "_x_category": "Operating System (Local, Operator-Guided)",
+      "_x_severity": "HIGH"
+    },
+    {
+      "id": "GB-OS-008",
+      "title": "End-of-Life Linux Kernel",
+      "aliases": [],
+      "source_tools": [
+        "OsLocalEnumModule"
+      ],
+      "risk": "MEDIUM",
+      "cwe": [
+        "CWE-1104"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 5.5,
+      "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:L/I:L/A:L",
+      "remediation_brief": "Upgrade to a supported, patched kernel and establish a patch-management process.",
+      "description": "The device runs an end-of-life, unpatched Linux kernel.",
+      "impact": "Known, unpatched kernel vulnerabilities are exploitable for privilege escalation or denial of service.",
+      "_x_category": "Operating System (Local, Operator-Guided)",
+      "_x_severity": "MEDIUM"
+    },
+    {
+      "id": "GB-OS-009",
+      "title": "OS USB / Removable-Media Exposure",
+      "aliases": [],
+      "source_tools": [
+        "OsUsbExposureModule"
+      ],
+      "risk": "HIGH",
+      "cwe": [
+        "CWE-284"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 6.8,
+      "cvss_vector": "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+      "remediation_brief": "Block USB HID at the lock screen, disable auto-mount/auto-run, mount removable media noexec,nosuid,nodev, and apply USB device authorization (e.g. USBGuard).",
+      "description": "The OS accepts untrusted USB input insecurely — HID keystrokes at the lock screen (BadUSB), auto-mount/auto-run of removable media, or writable device storage.",
+      "impact": "Enables local code/keystroke injection or data exfiltration via an attached USB device.",
+      "_x_category": "Operating System (Local, Operator-Guided)",
+      "_x_severity": "HIGH"
+    },
+    {
+      "id": "GB-BIOS-001",
+      "title": "BIOS/UEFI Setup Unprotected or Password Bypassable",
+      "aliases": [],
+      "source_tools": [
+        "BiosSetupAccessModule"
+      ],
+      "risk": "HIGH",
+      "cwe": [
+        "CWE-284"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 6.8,
+      "cvss_vector": "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+      "remediation_brief": "Set a strong non-default supervisor password, disable known backdoors, and physically protect CMOS/NVRAM reset.",
+      "description": "Firmware setup was accessible without a password, protected only by a default/known/backdoor password, or clearable via physical CMOS reset.",
+      "impact": "An attacker with physical access can change boot, security, and firmware settings.",
+      "_x_category": "BIOS / UEFI Firmware Setup (Operator-Guided)",
+      "_x_severity": "HIGH"
+    },
+    {
+      "id": "GB-BIOS-002",
+      "title": "BIOS/UEFI Permits Unauthorized External Boot",
+      "aliases": [],
+      "source_tools": [
+        "BiosBootControlModule"
+      ],
+      "risk": "HIGH",
+      "cwe": [
+        "CWE-284"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 7.6,
+      "cvss_vector": "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H",
+      "remediation_brief": "Disable external/PXE boot or require a BIOS password to change boot order, enable Secure Boot, and encrypt data-at-rest.",
+      "description": "The firmware allowed booting attacker-controlled external media (USB/optical/PXE) without authorization.",
+      "impact": "Enables an offline attack: booting a live OS to read or modify internal storage, defeating OS access controls (critical if storage is unencrypted).",
+      "_x_category": "BIOS / UEFI Firmware Setup (Operator-Guided)",
+      "_x_severity": "HIGH"
+    },
+    {
+      "id": "GB-BIOS-003",
+      "title": "BIOS/UEFI Secure Boot Disabled or Bypassable",
+      "aliases": [],
+      "source_tools": [
+        "BiosSecureBootModule"
+      ],
+      "risk": "HIGH",
+      "cwe": [
+        "CWE-1326"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 6.8,
+      "cvss_vector": "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+      "remediation_brief": "Enable and enforce Secure Boot, remove the legacy CSM, protect key enrollment behind the BIOS password, and use TPM-measured boot.",
+      "description": "Secure Boot was disabled, in setup mode, undermined by an enabled legacy CSM, or allowed unsigned-key enrollment without authorization.",
+      "impact": "Unsigned or tampered bootloaders / OS images can execute (bootkit risk).",
+      "_x_category": "BIOS / UEFI Firmware Setup (Operator-Guided)",
+      "_x_severity": "HIGH"
+    },
+    {
+      "id": "GB-BIOS-004",
+      "title": "BIOS/UEFI Firmware Not Write-Protected",
+      "aliases": [],
+      "source_tools": [
+        "BiosFirmwareProtectModule"
+      ],
+      "risk": "CRITICAL",
+      "cwe": [
+        "CWE-1232"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 7.6,
+      "cvss_vector": "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H",
+      "remediation_brief": "Set and lock BIOS write-protect (BLE/SMM_BWP), lock the flash descriptor, require signed firmware updates, and physically protect the SPI flash.",
+      "description": "The firmware flash is not write-protected (BIOS write-enable/lock bits or flash descriptor not locked, SPI chip accessible, or unsigned updates accepted).",
+      "impact": "Allows persistent firmware implantation (bootkit / UEFI rootkit) that survives OS reinstall.",
+      "_x_category": "BIOS / UEFI Firmware Setup (Operator-Guided)",
+      "_x_severity": "CRITICAL"
+    },
+    {
+      "id": "GB-BIOS-005",
+      "title": "BIOS/UEFI Debug/Recovery Interface Exposed",
+      "aliases": [],
+      "source_tools": [
+        "BiosDebugRecoveryModule"
+      ],
+      "risk": "HIGH",
+      "cwe": [
+        "CWE-1191"
+      ],
+      "cve_examples": [],
+      "cvss_v3_base": 6.8,
+      "cvss_vector": "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
+      "remediation_brief": "Disable or authenticate firmware debug/diagnostic menus, require signed recovery images, and gate factory reset behind physical authorization.",
+      "description": "A firmware debug, diagnostic, or recovery interface was reachable (vendor engineering menu, crisis-recovery accepting unsigned images, or a factory reset clearing security).",
+      "impact": "Exposes low-level device control or an unsigned-firmware path.",
+      "_x_category": "BIOS / UEFI Firmware Setup (Operator-Guided)",
+      "_x_severity": "HIGH"
     }
   ]
 }

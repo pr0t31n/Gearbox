@@ -3053,6 +3053,245 @@
           "result": ""
         }
       ]
+    },
+    {
+      "name": "HMI / Touchscreen (Operator-Guided)",
+      "test_cases": [
+        {
+          "title": "Kiosk / Locked-App Breakout",
+          "testing_tools": [
+            "HmiKioskBreakoutModule",
+            "USB keyboard"
+          ],
+          "finding_mapping": [
+            "GB-HMI-001"
+          ],
+          "methodology": [
+            "Attempt edge/corner gestures, notification shade, and multi-finger swipes to leave the locked app.",
+            "Use in-app dialogs (print/open/save/share/browser) and an attached USB keyboard (VT switch, Alt+F4, Super) as escape hatches.",
+            "Record whether the OS, a shell, settings, or another app context was reached."
+          ],
+          "result": ""
+        },
+        {
+          "title": "Hidden Service / Engineering / Factory Menu",
+          "testing_tools": [
+            "HmiHiddenMenuModule"
+          ],
+          "finding_mapping": [
+            "GB-HMI-002"
+          ],
+          "methodology": [
+            "Try corner-tap sequences, multi-touch holds, and boot-splash taps to reach an undocumented menu.",
+            "Enter documented/common service codes where a keypad exists.",
+            "Record any service/engineering/factory menu reached and the functions it exposes."
+          ],
+          "result": ""
+        },
+        {
+          "title": "Screen-Lock / Session Bypass",
+          "testing_tools": [
+            "HmiLockBypassModule"
+          ],
+          "finding_mapping": [
+            "GB-HMI-003"
+          ],
+          "methodology": [
+            "Try default/weak unlock codes and smudge/shoulder-surf recovery.",
+            "Test idle, logout, and badge/smartcard-removal locking, and any lock-screen-accessible functions.",
+            "Record whether the lock or session control was defeated and by what means."
+          ],
+          "result": ""
+        },
+        {
+          "title": "Touch Injection / Touch-Controller Bus",
+          "testing_tools": [
+            "HmiTouchInjectionModule",
+            "EMI probe",
+            "logic analyser / Bus Pirate"
+          ],
+          "finding_mapping": [
+            "GB-HMI-004"
+          ],
+          "methodology": [
+            "With specialist gear, probe for EMI/ghost-touch susceptibility at the panel edge / flex cable.",
+            "If the I2C/SPI touch-controller bus is reachable, observe (default) or — authorised only — inject touch reports.",
+            "Record the rig used and any injected or ghost input achieved; do not test on a live clinical unit."
+          ],
+          "result": ""
+        },
+        {
+          "title": "Tapjacking / Overlay",
+          "testing_tools": [
+            "HmiTapjackingModule"
+          ],
+          "finding_mapping": [
+            "GB-HMI-005"
+          ],
+          "methodology": [
+            "On an overlay-capable HMI OS, determine whether a second app can draw over the clinical app.",
+            "Check whether sensitive confirmations reject obscured touches.",
+            "With an authorised overlay test build, attempt to obscure or redirect a sensitive confirmation tap."
+          ],
+          "result": ""
+        }
+      ]
+    },
+    {
+      "name": "Operating System (Local, Operator-Guided)",
+      "test_cases": [
+        {
+          "title": "Shell / Console Access",
+          "testing_tools": [
+            "OsConsoleAccessModule",
+            "serial adapter"
+          ],
+          "finding_mapping": [
+            "GB-OS-001"
+          ],
+          "methodology": [
+            "Check a serial/UART console and interrupt the bootloader to edit the kernel cmdline (init=/bin/sh, single, rd.break).",
+            "Test recovery/single-user mode and restricted-shell escapes (GTFOBins).",
+            "Record the access level reached (root shell, user shell, bootloader, none)."
+          ],
+          "result": ""
+        },
+        {
+          "title": "Authentication / Login Bypass & Default Credentials",
+          "testing_tools": [
+            "OsAuthBypassModule"
+          ],
+          "finding_mapping": [
+            "GB-OS-002"
+          ],
+          "methodology": [
+            "Try vendor/OS default credentials and auto-login.",
+            "Test password-reset / reset-to-default gaps and desktop lock-screen bypass.",
+            "Record any successful login and its privilege level."
+          ],
+          "result": ""
+        },
+        {
+          "title": "Local Privilege & Hygiene Enumeration",
+          "testing_tools": [
+            "OsLocalEnumModule"
+          ],
+          "finding_mapping": [
+            "GB-OS-003",
+            "GB-OS-004",
+            "GB-OS-005",
+            "GB-OS-006",
+            "GB-OS-007",
+            "GB-OS-008"
+          ],
+          "methodology": [
+            "With a shell, run the documented read-only enumeration command block (with ### markers).",
+            "Upload the combined output; Gearbox parses it for passwordless sudo, abusable SUID (GTFOBins), world-writable config, cleartext secrets, and EOL kernel.",
+            "Record and triage each parsed quick-win finding."
+          ],
+          "result": ""
+        },
+        {
+          "title": "USB / Removable-Media Exposure",
+          "testing_tools": [
+            "OsUsbExposureModule",
+            "USB HID",
+            "USB mass storage"
+          ],
+          "finding_mapping": [
+            "GB-OS-009"
+          ],
+          "methodology": [
+            "Attach a USB HID device at the lock screen and test whether keystrokes are accepted pre-auth (BadUSB).",
+            "Insert removable storage and check auto-mount/auto-run and mount options (noexec/nosuid).",
+            "Record what the OS accepted from USB and in what state."
+          ],
+          "result": ""
+        }
+      ]
+    },
+    {
+      "name": "BIOS / UEFI Firmware Setup (Operator-Guided)",
+      "test_cases": [
+        {
+          "title": "Setup Access & Password",
+          "testing_tools": [
+            "BiosSetupAccessModule"
+          ],
+          "finding_mapping": [
+            "GB-BIOS-001"
+          ],
+          "methodology": [
+            "Enter firmware setup at power-on with the vendor key (Del/F2/F10/F12/Esc).",
+            "Determine whether setup is password-protected; try defaults/known backdoors and physical CMOS reset.",
+            "Record whether setup was entered and whether an admin password was set or bypassed."
+          ],
+          "result": ""
+        },
+        {
+          "title": "Unauthorized External Boot",
+          "testing_tools": [
+            "BiosBootControlModule",
+            "bootable USB"
+          ],
+          "finding_mapping": [
+            "GB-BIOS-002"
+          ],
+          "methodology": [
+            "Use the one-time boot menu or setup to boot authorised external media (USB/optical/PXE).",
+            "If booted, attempt to mount internal storage (data-at-rest / full-disk-encryption check).",
+            "Record what external media booted and whether internal storage was readable."
+          ],
+          "result": ""
+        },
+        {
+          "title": "Secure Boot & Firmware Integrity",
+          "testing_tools": [
+            "BiosSecureBootModule"
+          ],
+          "finding_mapping": [
+            "GB-BIOS-003"
+          ],
+          "methodology": [
+            "Check that Secure Boot is enabled and enforcing (not setup mode, not disabled).",
+            "Check for an enabled legacy CSM and whether unsigned keys can be enrolled without a password.",
+            "Record Secure Boot state, CSM state, and whether unsigned boot was possible."
+          ],
+          "result": ""
+        },
+        {
+          "title": "Firmware Write Protection",
+          "testing_tools": [
+            "BiosFirmwareProtectModule",
+            "chipsec",
+            "flashrom / SPI programmer"
+          ],
+          "finding_mapping": [
+            "GB-BIOS-004"
+          ],
+          "methodology": [
+            "If a Linux shell exists, run read-only chipsec common.bios_wp and common.spi_desc.",
+            "Optionally, with a SPI programmer, attempt a READ only to gauge chip accessibility (authorised only).",
+            "Record write-protect status and any unsigned firmware-update path; do not write flash on a live unit."
+          ],
+          "result": ""
+        },
+        {
+          "title": "Debug / Diagnostic / Recovery Menus",
+          "testing_tools": [
+            "BiosDebugRecoveryModule"
+          ],
+          "finding_mapping": [
+            "GB-BIOS-005"
+          ],
+          "methodology": [
+            "Look for hidden vendor engineering/debug menus (key combos, service jumpers).",
+            "Test crisis firmware-recovery mode for acceptance of unsigned images, and factory reset that clears security.",
+            "Record any debug/diagnostic/recovery interface reached and what it exposes."
+          ],
+          "result": ""
+        }
+      ]
     }
   ]
 }

@@ -533,6 +533,12 @@ INTERFACE_MODULES: dict[str, list[str]] = {
     "ZWave":        ["Photo", "ZWave"],
     "LoRa":         ["Photo", "LoRa"],
     "RFID":         ["Photo", "RFIDSniff", "RFIDReplay"],
+    "HMI":          ["Photo", "HmiKioskBreakout", "HmiHiddenMenu", "HmiLockBypass",
+                     "HmiTouchInjection", "HmiTapjacking"],
+    "OS":           ["Photo", "OsConsoleAccess", "OsAuthBypass", "OsLocalEnum",
+                     "OsUsbExposure"],
+    "BIOS":         ["Photo", "BiosSetupAccess", "BiosBootControl", "BiosSecureBoot",
+                     "BiosFirmwareProtect", "BiosDebugRecovery"],
 }
 
 # Gearbox stdout prefixes (consumed by Flask app.py reader)
@@ -4853,6 +4859,107 @@ class BaseModule:
             tool=tool, output_file=output_file,
             output_text=output_text, risk=risk,
         )
+
+    # ------------------------------------------------------------------
+    # Operator-guided (strictly hands-on, unautomatable) test support
+    # ------------------------------------------------------------------
+    def _operator_guided(self, *, walkthrough: str,
+                         finding_title: str, finding_description: str,
+                         remediation: str = "",
+                         risk_if_vulnerable: str = "High",
+                         references: Optional[list] = None,
+                         evidence_suffix: str = "operator_notes.txt",
+                         tool: str = "manual") -> dict:
+        """Run a strictly hands-on, operator-driven test.
+
+        Gearbox cannot perform these itself — they need a human physically at
+        the device (key combos, touch gestures, boot menus, firmware setup).
+        So we WALK THE OPERATOR THROUGH the test (concrete steps, known
+        bypasses, key combinations, references), then REQUIRE them to record
+        (1) a structured outcome and (2) a free-text description of exactly
+        what they attempted and what happened.  The free-text entry is
+        mandatory: we re-prompt until it is non-empty, in both TTY and
+        Gauntlet web modes.  The walkthrough + outcome + notes are persisted
+        as evidence, and a finding (VULNERABLE) or an observation (anything
+        else) is always emitted so the test leaves an auditable record that it
+        was performed.
+
+        Returns {"outcome": str, "notes": str, "evidence": Path}.
+        """
+        outcomes = [
+            "VULNERABLE — bypass/unauthorized access succeeded",
+            "NOT VULNERABLE — attempts failed / control held",
+            "PARTIAL / INCONCLUSIVE — needs more time or tooling",
+            "COULD NOT TEST — no physical access / out of scope",
+        ]
+        guide_text = walkthrough.rstrip()
+        if references:
+            guide_text += "\n\nReferences:\n" + "\n".join(
+                f"  • {r}" for r in references)
+        # Surface the walkthrough in the run log / Gauntlet activity stream.
+        for _ln in guide_text.splitlines():
+            self.ctx.logger.info(_ln, tool=tool)
+
+        out_dir = self.ctx.instance_dir / self.name
+        out_dir.mkdir(parents=True, exist_ok=True)
+        ev = out_dir / f"{self.ctx.file_prefix}_{evidence_suffix}"
+
+        # 1) Structured outcome — required choice (loop until a listed option).
+        q_outcome = (guide_text + "\n\n" + "=" * 60 +
+                     "\nRecord the OUTCOME of your hands-on attempt:")
+        outcome = ""
+        for _ in range(12):
+            outcome = (self._prompt(q_outcome, options=outcomes,
+                                    prompt_type="choice", skippable=False)
+                       or "").strip()
+            if outcome in outcomes:
+                break
+        if outcome not in outcomes:
+            outcome = outcomes[3]   # default: COULD NOT TEST (no valid response)
+
+        # 2) Mandatory free-text result — loop until non-empty.
+        notes = ""
+        for _ in range(12):
+            notes = (self._prompt(
+                "REQUIRED — describe exactly what you attempted and the result "
+                "(techniques tried, what worked or failed, any codes/combos "
+                "used, the state you reached). Recorded verbatim as evidence:",
+                prompt_type="text", skippable=False) or "").strip()
+            if notes:
+                break
+        if not notes:
+            notes = "(no operator notes recorded — see outcome)"
+
+        stamp = datetime.now().isoformat(timespec="seconds")
+        ev.write_text(
+            f"{finding_title}\n{'=' * len(finding_title)}\n"
+            f"Instance: {self.ctx.subdevice_key}/{self.ctx.interface}/"
+            f"{self.ctx.instance_key}\nRecorded: {stamp}\n\n"
+            f"--- Walkthrough presented ---\n{guide_text}\n\n"
+            f"--- Operator outcome ---\n{outcome}\n\n"
+            f"--- Operator notes ---\n{notes}\n",
+            encoding="utf-8")
+
+        if outcome.startswith("VULNERABLE"):
+            desc = finding_description.rstrip()
+            if remediation:
+                desc += "\n\nRemediation: " + remediation.rstrip()
+            desc += "\n\nOperator-confirmed (hands-on). Operator notes:\n" + notes
+            self.ctx.findings.create(
+                ctx=self.ctx, title=finding_title, description=desc,
+                tool=tool, raw_output=notes[:2000],
+                source_type="primary", force_risk=risk_if_vulnerable,
+                force_classification="Validated",
+                ip="", port=str(self.ctx.instance_loc), output_file=str(ev))
+        else:
+            self._observe(
+                title=f"{self.name}: {outcome.split('—')[0].strip()}",
+                description=(f"Hands-on {self.name} test performed. "
+                             f"Outcome: {outcome}. Operator notes:\n{notes}"),
+                tool=tool, output_file=str(ev),
+                output_text=notes[:1500], risk="Informational")
+
+        return {"outcome": outcome, "notes": notes, "evidence": ev}
 
     def _record_curl(self, cmd: list, purpose: str,
                      response_code: int, output_file: str) -> None:
@@ -22002,6 +22109,645 @@ class RFIDDeepReadModule(BaseModule):
             self._mark_error(str(e))
 
 
+# ===========================================================================
+# Operator-driven interfaces: HMI/Touchscreen, OS, BIOS
+#
+# These assessments are STRICTLY HANDS-ON — they require a human at the device
+# (touch gestures, key combinations, boot menus, firmware setup) and cannot be
+# automated.  Each module walks the operator through concrete steps and known
+# bypasses, then (via BaseModule._operator_guided) REQUIRES a recorded outcome
+# plus a mandatory free-text description of the result, persisted as evidence.
+# ===========================================================================
+
+def _os_enum_findings(enum_output: str) -> list:
+    """Pure, testable parse of operator-uploaded OS enumeration output (see
+    OsLocalEnumModule).  The expected input is the combined output of the
+    documented command block, delimited by '### SECTION' marker lines.
+
+    Returns a list of {title, risk, description, evidence} dicts.  Safe on
+    empty / 'NO SHELL' input (returns [])."""
+    txt = enum_output or ""
+    if not txt.strip() or txt.strip().upper().startswith("NO SHELL"):
+        return []
+    sections: dict = {}
+    cur = "PRE"
+    for line in txt.splitlines():
+        m = re.match(r'^\s*#{2,}\s*([A-Za-z0-9_]+)\s*$', line)
+        if m:
+            cur = m.group(1).upper()
+            sections.setdefault(cur, [])
+            continue
+        sections.setdefault(cur, []).append(line)
+
+    out: list = []
+    # Passwordless sudo.
+    for line in sections.get("SUDO", []):
+        if "NOPASSWD" in line.upper():
+            out.append({
+                "title": "Passwordless sudo (NOPASSWD)",
+                "risk": "High",
+                "description": ("The current user can run commands via sudo "
+                                "without a password — a direct path to root: "
+                                + line.strip()[:200]),
+                "evidence": line.strip()[:200]})
+    # GTFOBins-abusable SUID-root binaries.
+    gtfo = {"nmap", "vim", "vi", "find", "bash", "sh", "more", "less", "nano",
+            "cp", "tar", "python", "python2", "python3", "perl", "ruby", "awk",
+            "gawk", "env", "gdb", "dd", "nc", "ncat", "socat", "zip", "unzip",
+            "man", "mount", "make", "lua", "php", "node", "rsync"}
+    for line in sections.get("SUID", []):
+        p = line.strip()
+        if p.startswith("/") and p.split("/")[-1] in gtfo:
+            out.append({
+                "title": f"Abusable SUID-root Binary — {p.split('/')[-1]}",
+                "risk": "High",
+                "description": ("A SUID-root binary with a known privilege-"
+                                "escalation path (GTFOBins) is present: " + p[:200]),
+                "evidence": p[:200]})
+    # World-writable system config under /etc.
+    for line in sections.get("WORLDWRITE", []):
+        p = line.strip()
+        if p.startswith("/"):
+            out.append({
+                "title": "World-Writable System Config",
+                "risk": "Medium",
+                "description": ("A world-writable file under /etc can be tampered "
+                                "with by any local user: " + p[:200]),
+                "evidence": p[:200]})
+    # Cleartext secrets in /etc.
+    seen = set()
+    for line in sections.get("CREDS", []):
+        if re.search(r'(?i)(password|passwd|secret|api[_-]?key|token)\s*[:=]\s*\S', line):
+            key = line.strip()[:120]
+            if key and key not in seen:
+                seen.add(key)
+                out.append({
+                    "title": "Possible Cleartext Secret in /etc",
+                    "risk": "High",
+                    "description": ("A credential/secret appears in cleartext in a "
+                                    "system config file: " + line.strip()[:200]),
+                    "evidence": line.strip()[:200]})
+    # End-of-life kernel (rough heuristic).
+    for line in sections.get("UNAME", []):
+        km = re.search(r'\bLinux\b.*?\b(\d+)\.(\d+)', line)
+        if km:
+            if int(km.group(1)) < 4:
+                out.append({
+                    "title": "End-of-Life Linux Kernel",
+                    "risk": "Medium",
+                    "description": (f"Kernel {km.group(1)}.{km.group(2)} is end-of-"
+                                    f"life and unpatched: " + line.strip()[:160]),
+                    "evidence": line.strip()[:160]})
+            break
+    return out
+
+
+# ---- HMI / Touchscreen -----------------------------------------------------
+
+class HmiKioskBreakoutModule(BaseModule):
+    name = "HmiKioskBreakout"
+    description = "Hands-on kiosk / locked-app breakout to the underlying OS"
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            self._operator_guided(
+                walkthrough=(
+                    "HMI / Touchscreen — Kiosk / Locked-App Breakout (hands-on)\n"
+                    "Goal: escape the locked clinical application to the OS, a shell,\n"
+                    "system settings, or another app. Try each and note what it does:\n"
+                    " 1. Edge/corner gestures: swipe in from every screen edge; 3-4 finger\n"
+                    "    swipes; long-press empty areas and the status bar (pull down the\n"
+                    "    notification shade / quick settings).\n"
+                    " 2. Dialogs as escape hatches: trigger any Print, Open, Save, Share,\n"
+                    "    Help/About, file-picker or embedded browser — then navigate to a\n"
+                    "    file manager, a URL/address bar, or a shell.\n"
+                    " 3. External keyboard (USB): Ctrl+Alt+Del, Ctrl+Alt+F1..F6 (Linux VT),\n"
+                    "    Super/Win, Alt+Tab, Ctrl+Esc, Alt+F4, Ctrl+W / Ctrl+Q, F11.\n"
+                    " 4. Accessibility: enable the screen reader / on-screen keyboard — some\n"
+                    "    expose a settings path or a shell.\n"
+                    " 5. Crash/relaunch: force the app to exit or crash (invalid input,\n"
+                    "    rapid Back) and observe what is behind it before it relaunches."),
+                finding_title=f"HMI Kiosk Breakout — Escaped Locked Application ({self.ctx.instance_key})",
+                finding_description=(
+                    "The device's kiosk / locked-app lockdown was bypassed from the "
+                    "touchscreen (and/or an attached USB keyboard), giving access to the "
+                    "underlying OS, a shell, system settings, or another application "
+                    "context. This defeats the application whitelist and exposes the "
+                    "device to configuration tampering, data access, and persistence."),
+                remediation=(
+                    "Enforce a true kiosk lockdown (single-app, disabled gestures and "
+                    "notification shade, blocked VT switch and function keys), disable "
+                    "unused dialogs (print/file/share), restrict USB HID, and remove "
+                    "accessibility shells. Verify the app cannot be exited or crashed "
+                    "into a privileged context."),
+                risk_if_vulnerable="High",
+                references=["Common kiosk-escape vectors: dialogs, VT switch, accessibility",
+                            "MITRE ATT&CK T1569 / application-whitelist bypass concepts"])
+            self._mark_complete("Kiosk-breakout test recorded")
+        except Exception as e:
+            self._mark_error(str(e))
+
+
+class HmiHiddenMenuModule(BaseModule):
+    name = "HmiHiddenMenu"
+    description = "Hands-on discovery of hidden service/engineering/factory menus"
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            self._operator_guided(
+                walkthrough=(
+                    "HMI — Hidden Service / Engineering / Factory Menu Discovery (hands-on)\n"
+                    "Goal: reach an undocumented service / diagnostic / engineering menu.\n"
+                    " 1. Corner-tap sequences: rapid multi-taps in a screen corner (5-10x\n"
+                    "    top-left/top-right), two-corner simultaneous holds, long-press the\n"
+                    "    logo or version text.\n"
+                    " 2. Boot-time: tap the splash/logo repeatedly during power-on; hold a\n"
+                    "    corner while powering on.\n"
+                    " 3. Vendor service codes: if a keypad/field exists, try documented\n"
+                    "    service codes and common PINs (0000, 1234, last-4 of serial).\n"
+                    " 4. Multi-touch holds: 2-3 finger press-and-hold 5-10s on headers or\n"
+                    "    version fields.\n"
+                    " 5. Hardware + touch combos: Volume+Power or physical buttons together\n"
+                    "    with a touch gesture.\n"
+                    "Note any menu reached and what it exposes (firmware, network/credential\n"
+                    "config, calibration, factory reset, unlock)."),
+                finding_title=f"HMI Hidden Service/Engineering Menu Accessible ({self.ctx.instance_key})",
+                finding_description=(
+                    "An undocumented service/engineering/factory menu was reachable from "
+                    "the touchscreen without authorization. Such menus commonly expose "
+                    "firmware versions, network and credential configuration, calibration, "
+                    "factory reset, and unlock functions that bypass normal access control."),
+                remediation=(
+                    "Require strong authentication for all service/engineering menus; "
+                    "remove or PIN-protect hidden gesture/code entry points; never ship "
+                    "default or guessable service PINs."),
+                risk_if_vulnerable="High")
+            self._mark_complete("Hidden-menu discovery recorded")
+        except Exception as e:
+            self._mark_error(str(e))
+
+
+class HmiLockBypassModule(BaseModule):
+    name = "HmiLockBypass"
+    description = "Hands-on screen-lock / session / PIN bypass on the touchscreen"
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            self._operator_guided(
+                walkthrough=(
+                    "HMI — Screen-Lock / Session Bypass (hands-on)\n"
+                    "Goal: defeat the screen lock, session timeout, or PIN/pattern.\n"
+                    " 1. Default/weak codes: 0000, 1234, 1111, last-4 of serial, vendor\n"
+                    "    defaults.\n"
+                    " 2. Smudge / shoulder-surf: oblique light to read PIN/pattern smudges.\n"
+                    " 3. Timeout gaps: does it lock on idle? on logout? on badge/smartcard\n"
+                    "    removal? Test walk-away and return.\n"
+                    " 4. Lock-screen-accessible functions: notifications, quick settings,\n"
+                    "    emergency/assistive features, camera.\n"
+                    " 5. Input flooding / Back navigation at the lock prompt.\n"
+                    "Record whether you unlocked and by what means."),
+                finding_title=f"HMI Screen-Lock / Session Bypass ({self.ctx.instance_key})",
+                finding_description=(
+                    "The device screen lock or session control was bypassed (weak/default "
+                    "code, missing idle lock, lock-screen-accessible functions, or smudge "
+                    "recovery), allowing an unauthenticated local user to operate the device."),
+                remediation=(
+                    "Enforce idle/auto lock, strong non-default unlock codes, lock on "
+                    "badge/smartcard removal, and remove lock-screen-accessible functions."),
+                risk_if_vulnerable="High")
+            self._mark_complete("Lock-bypass test recorded")
+        except Exception as e:
+            self._mark_error(str(e))
+
+
+class HmiTouchInjectionModule(BaseModule):
+    name = "HmiTouchInjection"
+    description = "Hands-on touch-injection / touch-controller-bus assessment (specialist)"
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            self._operator_guided(
+                walkthrough=(
+                    "HMI — Touch Injection / Touch-Controller Bus (hands-on, specialist gear)\n"
+                    "Goal: assess susceptibility to injected/ghost touches and controller\n"
+                    "tampering. This needs specialist equipment and is OPTIONAL — honestly\n"
+                    "record COULD NOT TEST if the rig is unavailable. If equipped:\n"
+                    " 1. EMI / ghost-touch: with an EMI probe/antenna near the panel edge or\n"
+                    "    the touch flex cable, watch for phantom touches (GhostTouch-class).\n"
+                    " 2. Controller bus: if the I2C/SPI touch-controller lines are reachable,\n"
+                    "    use a logic analyser / Bus Pirate to OBSERVE (default) or — authorised\n"
+                    "    only — inject touch reports.\n"
+                    " 3. Conductive-overlay / relay attacks on the capacitive panel.\n"
+                    "Record the rig used and any injected/ghost input achieved. Do NOT perform\n"
+                    "on a live clinical unit."),
+                finding_title=f"HMI Touch Injection / Ghost-Touch Susceptibility ({self.ctx.instance_key})",
+                finding_description=(
+                    "The capacitive touch panel accepted injected or electromagnetically-"
+                    "induced ('ghost') touches, or its touch-controller bus was observable/"
+                    "injectable, allowing unauthorized input without physical contact or via "
+                    "bus tampering."),
+                remediation=(
+                    "Shield the touch flex/controller, add touch-report integrity/anomaly "
+                    "detection, and physically protect the controller bus."),
+                risk_if_vulnerable="High",
+                references=["Ghost Touch: WIGHT / GhostTouch (USENIX Security 2022)"])
+            self._mark_complete("Touch-injection test recorded")
+        except Exception as e:
+            self._mark_error(str(e))
+
+
+class HmiTapjackingModule(BaseModule):
+    name = "HmiTapjacking"
+    description = "Hands-on tapjacking / overlay check (overlay-capable HMI OS)"
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            self._operator_guided(
+                walkthrough=(
+                    "HMI — Tapjacking / Overlay (hands-on; overlay-capable OS, e.g. Android HMI)\n"
+                    "Applies only if the HMI runs an overlay-capable OS (Android / embedded\n"
+                    "Linux compositor).\n"
+                    " 1. Can a second app draw over the clinical app (SYSTEM_ALERT_WINDOW or\n"
+                    "    equivalent overlay permission)?\n"
+                    " 2. Do security-sensitive confirmations (dose, delete, authenticate)\n"
+                    "    lack overlay protection (setFilterTouchesWhenObscured / equivalent)?\n"
+                    " 3. With an authorised benign overlay test build, attempt to obscure or\n"
+                    "    redirect a sensitive confirmation tap.\n"
+                    "Record whether an overlay could hijack or obscure a sensitive action."),
+                finding_title=f"HMI Tapjacking / Overlay Hijack Possible ({self.ctx.instance_key})",
+                finding_description=(
+                    "Security-sensitive touchscreen confirmations are not protected against "
+                    "overlay/tapjacking, so a malicious overlay could obscure or redirect "
+                    "operator taps (e.g. dosing, deletion, or authentication confirmations)."),
+                remediation=(
+                    "Set touch-obscured filtering on sensitive controls, restrict overlay "
+                    "permissions, and reject obscured touches on confirmations."),
+                risk_if_vulnerable="Medium")
+            self._mark_complete("Tapjacking test recorded")
+        except Exception as e:
+            self._mark_error(str(e))
+
+
+# ---- OS --------------------------------------------------------------------
+
+class OsConsoleAccessModule(BaseModule):
+    name = "OsConsoleAccess"
+    description = "Hands-on shell/console acquisition (serial, boot cmdline, recovery)"
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            self._operator_guided(
+                walkthrough=(
+                    "OS — Gaining a Shell / Console (hands-on)\n"
+                    "Goal: obtain an OS shell or privileged console.\n"
+                    " 1. Physical console: UART/serial header (115200 8N1 typical) or exposed\n"
+                    "    console port — does it drop to a login or a bootloader prompt?\n"
+                    " 2. Boot interrupt: at power-on interrupt the bootloader (U-Boot: press a\n"
+                    "    key; GRUB: hold Shift/Esc). Edit the kernel cmdline to add\n"
+                    "    init=/bin/sh (or 'single' / 'rd.break'); boot and check for an\n"
+                    "    unauthenticated root shell.\n"
+                    " 3. Recovery / single-user: boot a recovery/maintenance mode — is it\n"
+                    "    password-gated?\n"
+                    " 4. Restricted-shell escape: from a limited shell/menu (rbash/lshell),\n"
+                    "    try GTFOBins escapes (vi :!sh, less !sh, awk 'BEGIN{system(\"/bin/sh\")}').\n"
+                    " 5. TTY switch: Ctrl+Alt+F2..F6 for an extra login prompt.\n"
+                    "Record the access level reached (root shell, user shell, bootloader, none)."),
+                finding_title=f"OS Shell/Console Access Without Authorization ({self.ctx.instance_key})",
+                finding_description=(
+                    "An OS shell or privileged console was obtained on the device — via a "
+                    "serial console, a bootloader cmdline edit to init=/bin/sh or single-user, "
+                    "an unprotected recovery mode, or a restricted-shell escape — bypassing "
+                    "authentication and giving control of the operating system."),
+                remediation=(
+                    "Password-protect the bootloader (GRUB/U-Boot) and recovery mode, disable "
+                    "init= / single-user shells or require a root password, lock down serial "
+                    "consoles, and harden any restricted shell."),
+                risk_if_vulnerable="Critical")
+            self._mark_complete("Console-access test recorded")
+        except Exception as e:
+            self._mark_error(str(e))
+
+
+class OsAuthBypassModule(BaseModule):
+    name = "OsAuthBypass"
+    description = "Hands-on OS login bypass & default-credential check"
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            self._operator_guided(
+                walkthrough=(
+                    "OS — Authentication / Login Bypass & Default Credentials (hands-on)\n"
+                    "Goal: log in without valid credentials or with defaults.\n"
+                    " 1. Default OS creds: try vendor/OS defaults (root:root, admin:admin,\n"
+                    "    root:<blank>, service accounts, manufacturer-documented). Document each.\n"
+                    " 2. Auto-login: does the device boot straight into a logged-in session?\n"
+                    " 3. Password-reset gaps: recovery/forgot flows or a physical reset-to-\n"
+                    "    default that clears the OS password.\n"
+                    " 4. Desktop lock-screen bypass (guest, accessibility, fast-user-switch).\n"
+                    "Record any successful login and the account's privilege level."),
+                finding_title=f"OS Default / Bypassable Credentials ({self.ctx.instance_key})",
+                finding_description=(
+                    "Operating-system authentication was bypassed or satisfied with default/"
+                    "known credentials (vendor defaults, auto-login, or reset-to-default), "
+                    "granting local access to the device OS."),
+                remediation=(
+                    "Remove default and auto-login, force a credential change at commissioning, "
+                    "and gate reset-to-default behind physical authorization."),
+                risk_if_vulnerable="High")
+            self._mark_complete("Auth-bypass test recorded")
+        except Exception as e:
+            self._mark_error(str(e))
+
+
+class OsLocalEnumModule(BaseModule):
+    name = "OsLocalEnum"
+    description = "Operator-run local OS enumeration (uploaded output auto-parsed)"
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            out_dir = self.ctx.instance_dir / self.name
+            out_dir.mkdir(parents=True, exist_ok=True)
+            cmds = (
+                "OS — Local Privilege & Hygiene Enumeration (requires a shell)\n"
+                "If you have a shell on the device, run these READ-ONLY commands and save\n"
+                "the combined output to a text file, INCLUDING the ### marker lines:\n"
+                "  echo '### UNAME'; uname -a; cat /etc/os-release 2>/dev/null\n"
+                "  echo '### ID'; id\n"
+                "  echo '### SUDO'; sudo -n -l 2>/dev/null\n"
+                "  echo '### SUID'; find / -perm -4000 -type f 2>/dev/null\n"
+                "  echo '### WORLDWRITE'; find /etc -perm -0002 -type f 2>/dev/null\n"
+                "  echo '### CREDS'; grep -RniE 'password|secret|api[_-]?key|token' /etc 2>/dev/null | head -40")
+            for _ln in cmds.splitlines():
+                self.ctx.logger.info(_ln, tool="os-enum")
+            gate = (self._prompt(
+                cmds + "\n\nDo you have a shell on the device to run OS enumeration?",
+                options=["Yes — I will upload the output file", "No shell available"],
+                prompt_type="choice", skippable=False) or "").strip()
+            ev = out_dir / f"{self.ctx.file_prefix}_os_enum.txt"
+            if gate.lower().startswith("no"):
+                ev.write_text("No shell available — OS local enumeration not performed.\n")
+                self._observe(
+                    title=f"OS Local Enumeration SKIPPED — no shell ({self.ctx.instance_key})",
+                    description=("Operator reported no shell/console access, so local OS "
+                                 "privilege & hygiene enumeration was not performed."),
+                    tool="os-enum", output_file=str(ev), risk="Informational")
+                self._mark_complete("OS enum skipped — no shell")
+                return
+            paste = ""
+            for attempt in range(3):
+                ans = self._prompt(
+                    ("Upload the saved enumeration output file"
+                     + (f" (attempt {attempt + 1}/3)" if attempt else "") + ":"),
+                    prompt_type="file", skippable=False)
+                if ans and os.path.exists(ans):
+                    try:
+                        paste = open(ans, "r", errors="replace").read()
+                    except Exception:
+                        paste = ""
+                    if paste.strip():
+                        break
+            if not paste.strip():
+                ev.write_text("Enumeration output not uploaded.\n")
+                self._observe(
+                    title=f"OS Local Enumeration — no output uploaded ({self.ctx.instance_key})",
+                    description="Operator had a shell but did not upload enumeration output.",
+                    tool="os-enum", output_file=str(ev), risk="Informational")
+                self._mark_complete("OS enum — no output uploaded")
+                return
+            ev.write_text(paste, encoding="utf-8")
+            hits = _os_enum_findings(paste)
+            for h in hits:
+                self.ctx.findings.create(
+                    ctx=self.ctx, title=f"{h['title']} — {self.ctx.instance_key}",
+                    description=h["description"], tool="os-enum",
+                    raw_output=h.get("evidence", "")[:2000], source_type="primary",
+                    force_risk=h["risk"], force_classification="Validated",
+                    ip="", port=str(self.ctx.instance_loc), output_file=str(ev))
+            self._observe(
+                title=f"OS Local Enumeration Captured — {self.ctx.instance_key}",
+                description=(f"Parsed operator-uploaded OS enumeration; "
+                             f"{len(hits)} quick-win finding(s)."),
+                tool="os-enum", output_file=str(ev), output_text=paste[:1500],
+                risk="Informational")
+            self._mark_complete(f"OS enum parsed — {len(hits)} finding(s)")
+        except Exception as e:
+            self._mark_error(str(e))
+
+
+class OsUsbExposureModule(BaseModule):
+    name = "OsUsbExposure"
+    description = "Hands-on OS USB / removable-media policy check (BadUSB, auto-mount)"
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            self._operator_guided(
+                walkthrough=(
+                    "OS — USB / Removable-Media Policy (hands-on)\n"
+                    "Goal: assess what the OS accepts from attached USB, locked and unlocked.\n"
+                    " 1. USB HID (BadUSB): attach a keyboard/HID device at the LOCK SCREEN —\n"
+                    "    does it accept keystrokes pre-auth? (Rubber-Ducky-class risk.)\n"
+                    " 2. Mass storage: insert a USB stick — does it auto-mount? auto-run\n"
+                    "    anything? is it mounted noexec/nosuid? can you read/write device data?\n"
+                    " 3. Other classes: does it accept USB ethernet/serial/storage that alters\n"
+                    "    routing or exposes a console?\n"
+                    "Record what the OS accepted from USB and in what state (locked vs unlocked)."),
+                finding_title=f"OS USB / Removable-Media Exposure ({self.ctx.instance_key})",
+                finding_description=(
+                    "The operating system accepts untrusted USB input insecurely — USB HID "
+                    "keystrokes at the lock screen (BadUSB), auto-mount/auto-run of removable "
+                    "media, or writable device storage — enabling local code/keystroke "
+                    "injection or data exfiltration."),
+                remediation=(
+                    "Block USB HID at the lock screen, disable auto-mount/auto-run, mount "
+                    "removable media noexec,nosuid,nodev, and apply USB device authorization "
+                    "(e.g. USBGuard)."),
+                risk_if_vulnerable="High")
+            self._mark_complete("USB-exposure test recorded")
+        except Exception as e:
+            self._mark_error(str(e))
+
+
+# ---- BIOS / UEFI -----------------------------------------------------------
+
+class BiosSetupAccessModule(BaseModule):
+    name = "BiosSetupAccess"
+    description = "Hands-on BIOS/UEFI setup access & password assessment"
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            self._operator_guided(
+                walkthrough=(
+                    "BIOS/UEFI — Setup Access & Password (hands-on)\n"
+                    "Goal: enter firmware setup and assess its protection.\n"
+                    " 1. Enter setup at power-on with the vendor key (watch the splash):\n"
+                    "    common keys Del, F2, F10, F12, Esc, F1 (laptops often F2/Esc).\n"
+                    " 2. Is setup password-protected? If so try defaults/known backdoors\n"
+                    "    (vendor master/backup passwords, blank, documented). Record each tried.\n"
+                    " 3. CMOS/NVRAM reset: can the setup/admin password be cleared via a\n"
+                    "    jumper, coin-cell removal, or reset button (physical access)?\n"
+                    "Record whether you entered setup and whether an admin password was set\n"
+                    "or bypassed."),
+                finding_title=f"BIOS/UEFI Setup Unprotected or Password Bypassable ({self.ctx.instance_key})",
+                finding_description=(
+                    "Firmware (BIOS/UEFI) setup was accessible without a password, protected "
+                    "only by a default/known/backdoor password, or clearable via physical CMOS "
+                    "reset — letting an attacker with physical access change boot, security, "
+                    "and firmware settings."),
+                remediation=(
+                    "Set a strong, non-default BIOS/UEFI supervisor password, disable known "
+                    "backdoors, and physically protect CMOS/NVRAM reset (tamper-evident "
+                    "enclosure)."),
+                risk_if_vulnerable="High")
+            self._mark_complete("BIOS setup-access test recorded")
+        except Exception as e:
+            self._mark_error(str(e))
+
+
+class BiosBootControlModule(BaseModule):
+    name = "BiosBootControl"
+    description = "Hands-on BIOS/UEFI boot-order / external-boot assessment"
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            self._operator_guided(
+                walkthrough=(
+                    "BIOS/UEFI — Boot Order / External Boot (hands-on)\n"
+                    "Goal: boot an attacker-controlled OS.\n"
+                    " 1. One-time boot menu (often F12/F9/F11/Esc) — can you pick USB/optical/\n"
+                    "    network?\n"
+                    " 2. In setup, can boot order be changed to USB/PXE without a password?\n"
+                    " 3. Boot an authorised live USB — does it boot? Can you then mount the\n"
+                    "    device's internal storage (data-at-rest / full-disk-encryption check)?\n"
+                    " 4. Is PXE/network boot available and unauthenticated?\n"
+                    "Record what external media booted and whether internal storage was readable."),
+                finding_title=f"BIOS/UEFI Permits Unauthorized External Boot ({self.ctx.instance_key})",
+                finding_description=(
+                    "The firmware allowed booting from external/attacker-controlled media "
+                    "(USB/optical/PXE) without authorization, enabling an offline attack: "
+                    "booting a live OS and reading or modifying the device's internal storage "
+                    "(defeating OS-level access control; critical if storage is unencrypted)."),
+                remediation=(
+                    "Disable external/PXE boot or require a BIOS password to change boot order, "
+                    "enable Secure Boot, and encrypt data-at-rest so an offline boot cannot "
+                    "read it."),
+                risk_if_vulnerable="High")
+            self._mark_complete("BIOS boot-control test recorded")
+        except Exception as e:
+            self._mark_error(str(e))
+
+
+class BiosSecureBootModule(BaseModule):
+    name = "BiosSecureBoot"
+    description = "Hands-on Secure Boot / firmware-integrity assessment"
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            self._operator_guided(
+                walkthrough=(
+                    "BIOS/UEFI — Secure Boot & Firmware Integrity (hands-on)\n"
+                    " 1. Is Secure Boot enabled AND enforcing (not in setup mode, not disabled)?\n"
+                    " 2. Is a legacy CSM / BIOS-compatibility boot path enabled (undermines\n"
+                    "    Secure Boot)?\n"
+                    " 3. Can custom/unsigned keys (PK/KEK/db) be enrolled from setup without a\n"
+                    "    password?\n"
+                    " 4. Is a measured boot / TPM present and used?\n"
+                    "Record the Secure Boot state, CSM state, and whether unsigned boot was\n"
+                    "possible."),
+                finding_title=f"BIOS/UEFI Secure Boot Disabled or Bypassable ({self.ctx.instance_key})",
+                finding_description=(
+                    "Secure Boot was disabled, in setup mode, undermined by an enabled legacy "
+                    "CSM, or allowed enrollment of unsigned keys without authorization — so "
+                    "unsigned or tampered bootloaders / OS images can execute (bootkit risk)."),
+                remediation=(
+                    "Enable and enforce Secure Boot, remove the legacy CSM, protect key "
+                    "enrollment behind the BIOS password, and use TPM-measured boot."),
+                risk_if_vulnerable="High")
+            self._mark_complete("Secure Boot test recorded")
+        except Exception as e:
+            self._mark_error(str(e))
+
+
+class BiosFirmwareProtectModule(BaseModule):
+    name = "BiosFirmwareProtect"
+    description = "Hands-on firmware write-protection assessment (specialist tooling)"
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            self._operator_guided(
+                walkthrough=(
+                    "BIOS/UEFI — Firmware Write Protection (hands-on; specialist tooling)\n"
+                    "Goal: determine whether the firmware flash can be rewritten. OPTIONAL —\n"
+                    "record COULD NOT TEST if tooling is unavailable.\n"
+                    " 1. Software: if a Linux shell exists, run (read-only) 'chipsec_main -m\n"
+                    "    common.bios_wp' and '-m common.spi_desc' (BIOS write-protect / flash-\n"
+                    "    descriptor lockdown).\n"
+                    " 2. In-circuit: with a SPI programmer (CH341A/flashrom) on the flash chip,\n"
+                    "    attempt a READ only; note whether the chip is accessible/unprotected.\n"
+                    "    Authorised only.\n"
+                    " 3. Does the firmware update path accept unsigned images?\n"
+                    "Record write-protect status (BIOSWE/BLE/SMM_BWP, flash descriptor) and any\n"
+                    "unsigned-update path. Do NOT write to the flash on a live clinical unit."),
+                finding_title=f"BIOS/UEFI Firmware Not Write-Protected ({self.ctx.instance_key})",
+                finding_description=(
+                    "The firmware flash is not write-protected (BIOS write-enable/lock bits or "
+                    "flash descriptor not locked, SPI chip accessible, or unsigned firmware "
+                    "updates accepted), allowing persistent firmware implantation (bootkit / "
+                    "UEFI rootkit)."),
+                remediation=(
+                    "Set and lock BIOS write-protect (BLE/SMM_BWP), lock the flash descriptor, "
+                    "require signed firmware updates, and physically protect the SPI flash."),
+                risk_if_vulnerable="Critical",
+                references=["CHIPSEC common.bios_wp / common.spi_desc modules"])
+            self._mark_complete("Firmware-protection test recorded")
+        except Exception as e:
+            self._mark_error(str(e))
+
+
+class BiosDebugRecoveryModule(BaseModule):
+    name = "BiosDebugRecovery"
+    description = "Hands-on firmware debug/diagnostic/recovery-menu assessment"
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            self._operator_guided(
+                walkthrough=(
+                    "BIOS/UEFI — Debug, Diagnostic & Recovery Menus (hands-on)\n"
+                    " 1. Hidden vendor menus: unlock/engineering/debug entries in setup (key\n"
+                    "    combos, service jumpers) — manufacturer diagnostics, EC/BMC debug,\n"
+                    "    UART redirection.\n"
+                    " 2. Crisis firmware-recovery mode (key combo at boot) — does it accept\n"
+                    "    unsigned recovery images from USB?\n"
+                    " 3. Factory reset that clears passwords/keys and re-opens the device.\n"
+                    "Record any debug/diagnostic/recovery interface reached and what it exposes."),
+                finding_title=f"BIOS/UEFI Debug/Recovery Interface Exposed ({self.ctx.instance_key})",
+                finding_description=(
+                    "A firmware debug, diagnostic, or recovery interface was reachable (a "
+                    "vendor engineering menu, a crisis-recovery mode accepting unsigned images, "
+                    "or a factory reset clearing security), exposing low-level control or an "
+                    "unsigned-firmware path."),
+                remediation=(
+                    "Disable or authenticate firmware debug/diagnostic menus, require signed "
+                    "recovery images, and gate factory reset behind physical authorization."),
+                risk_if_vulnerable="High")
+            self._mark_complete("Debug/recovery test recorded")
+        except Exception as e:
+            self._mark_error(str(e))
+
+
 # ---------------------------------------------------------------------------
 # Module Registry  (name → class)
 # ---------------------------------------------------------------------------
@@ -22071,6 +22817,21 @@ _MODULE_REGISTRY: dict[str, type] = {
     "SmartCard":        SmartCardModule,
     "ZWave":            ZWaveModule,
     "LoRa":             LoRaModule,
+    # 2026-12-10 — operator-driven HMI/Touchscreen, OS, BIOS interfaces
+    "HmiKioskBreakout":   HmiKioskBreakoutModule,
+    "HmiHiddenMenu":      HmiHiddenMenuModule,
+    "HmiLockBypass":      HmiLockBypassModule,
+    "HmiTouchInjection":  HmiTouchInjectionModule,
+    "HmiTapjacking":      HmiTapjackingModule,
+    "OsConsoleAccess":    OsConsoleAccessModule,
+    "OsAuthBypass":       OsAuthBypassModule,
+    "OsLocalEnum":        OsLocalEnumModule,
+    "OsUsbExposure":      OsUsbExposureModule,
+    "BiosSetupAccess":    BiosSetupAccessModule,
+    "BiosBootControl":    BiosBootControlModule,
+    "BiosSecureBoot":     BiosSecureBootModule,
+    "BiosFirmwareProtect": BiosFirmwareProtectModule,
+    "BiosDebugRecovery":  BiosDebugRecoveryModule,
     "EthernetCleanup":  EthernetCleanupModule,
 }
 

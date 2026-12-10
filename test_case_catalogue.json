@@ -2953,6 +2953,42 @@
           "result": ""
         }
       ]
+    },
+    {
+      "name": "Firmware Storage & Analysis",
+      "test_cases": [
+        {
+          "title": "Extracted Firmware Filesystem Secret Sweep",
+          "testing_tools": [
+            "FirmwareAnalysisModule",
+            "binwalk"
+          ],
+          "finding_mapping": [
+            "GB-FW-SECRETS-001"
+          ],
+          "methodology": [
+            "After binwalk extracts the firmware filesystem, sweep the extracted rootfs for hardcoded secrets.",
+            "Detect /etc/shadow password hashes (excluding locked accounts), PEM private keys, baked-in SSH authorized_keys, and hardcoded credentials in config/scripts.",
+            "Report secrets with their in-image paths so exposed credentials/keys can be rotated and removed from the image."
+          ],
+          "result": ""
+        },
+        {
+          "title": "Firmware Dynamic Emulation (FirmAE)",
+          "testing_tools": [
+            "FirmwareAnalysisModule",
+            "FirmAE",
+            "qemu"
+          ],
+          "finding_mapping": [],
+          "methodology": [
+            "When FirmAE is installed and a Linux firmware image is available, emulate the image and bring up its network stack.",
+            "Record whether emulation succeeded and which services became reachable, enabling dynamic analysis without the physical device.",
+            "Honest-skip (recorded as an observation) when FirmAE is absent or the image is not Linux."
+          ],
+          "result": ""
+        }
+      ]
     }
   ]
 }

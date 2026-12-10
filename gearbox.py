@@ -21140,9 +21140,43 @@ class SpiFlashDumpModule(BaseModule):
             self._mark_error(str(e))
 
 
+def _fw_rootfs_findings(entries) -> list:
+    """Given [(relpath, text_content), ...] from an extracted firmware rootfs,
+    return [{kind, path, detail, risk}] for hardcoded secrets. Pure/testable."""
+    import re
+    out = []
+    pem = re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----")
+    shadow_hash = re.compile(r"(?m)^([^:]+):(\$[0-9a-z]+\$[^:]+|[A-Za-z0-9./]{13,}):")
+    hardcoded_pw = re.compile(
+        r"(?i)(pass(?:word|wd)?|secret|api[_-]?key|token)\s*[=:]\s*['\"]?([^\s'\"]{3,})")
+    for rel, text in entries:
+        t = text or ""
+        base = rel.rsplit("/", 1)[-1].lower()
+        if pem.search(t):
+            out.append({"kind": "private-key", "path": rel,
+                        "detail": "PEM private key material", "risk": "High"})
+        if base == "shadow" or rel.endswith("/etc/shadow"):
+            for m in shadow_hash.finditer(t):
+                if m.group(2) not in ("*", "!", "!!", "x"):
+                    out.append({"kind": "password-hash", "path": rel,
+                                "detail": f"hashed credential for user '{m.group(1)}'",
+                                "risk": "High"})
+                    break
+        if base == "authorized_keys" and "ssh-" in t:
+            out.append({"kind": "authorized-keys", "path": rel,
+                        "detail": "baked-in SSH authorized_keys", "risk": "Medium"})
+        for m in hardcoded_pw.finditer(t):
+            val = m.group(2)
+            if val.lower() not in ("none", "null", "changeme", "your_password", "example"):
+                out.append({"kind": "hardcoded-cred", "path": rel,
+                            "detail": f"{m.group(1)}={val[:24]}", "risk": "Medium"})
+                break
+    return out
+
+
 class FirmwareAnalysisModule(BaseModule):
     name        = "FirmwareAnalysis"
-    description = "Run binwalk on previously dumped firmware images"
+    description = "binwalk extraction + rootfs secret sweep + optional FirmAE emulation"
 
     def run(self) -> None:
         self._mark_running()
@@ -21223,6 +21257,87 @@ class FirmwareAnalysisModule(BaseModule):
                         source_type="primary", force_risk="Medium",
                         ip="", port=str(self.ctx.instance_loc),
                         output_file=str(bw_out))
+
+            # ── Extracted-rootfs secret sweep (examine what binwalk extracted) ──
+            entries = []
+            for ed in out_dir.glob("extracted_*"):
+                for p in ed.rglob("*"):
+                    try:
+                        if not p.is_file():
+                            continue
+                        name = p.name.lower()
+                        secretish = (name in ("shadow", "passwd", "authorized_keys")
+                                     or name.endswith((".key", ".pem", ".conf", ".cfg",
+                                                       ".ini", ".env", ".sh", ".xml")))
+                        if not secretish and p.stat().st_size > 65536:
+                            continue
+                        text = p.read_text(errors="ignore")
+                    except Exception:
+                        continue
+                    entries.append((str(p.relative_to(out_dir)), text))
+            sweep = _fw_rootfs_findings(entries)
+            if sweep:
+                sweep_file = out_dir / "rootfs_secret_sweep.txt"
+                sweep_file.write_text(
+                    "\n".join(f"[{s['risk']}] {s['kind']}: {s['path']} — {s['detail']}"
+                              for s in sweep) + "\n", encoding="utf-8")
+                worst = "High" if any(s["risk"] == "High" for s in sweep) else "Medium"
+                kinds = sorted({s["kind"] for s in sweep})
+                self.ctx.findings.create(
+                    ctx=self.ctx,
+                    title=f"Hardcoded Secrets in Extracted Firmware Filesystem ({', '.join(kinds)})",
+                    description=(
+                        f"Sweeping the firmware filesystem that binwalk extracted surfaced "
+                        f"{len(sweep)} hardcoded secret(s): {', '.join(kinds)}. Baked-in "
+                        f"password hashes, private keys, or credentials let an attacker who "
+                        f"obtains the firmware recover device/service credentials offline and "
+                        f"reuse them across the fleet. Remove secrets from the image, rotate "
+                        f"any exposed credential/key, and provision per-device secrets at first "
+                        f"boot instead of shipping them in firmware."),
+                    tool="binwalk", raw_output=sweep_file.read_text()[:4000],
+                    source_type="primary", force_risk=worst,
+                    force_classification="Validated",
+                    ip="", port=str(self.ctx.instance_loc), output_file=str(sweep_file))
+
+            # ── Optional firmware emulation (FirmAE) — run only if present ──────
+            firmae = None
+            for c in ("/opt/FirmAE/run.sh", str(Path.home() / "FirmAE" / "run.sh")):
+                if os.path.exists(c):
+                    firmae = c
+                    break
+            emu_file = out_dir / "firmae_emulation.txt"
+            if firmae and _IS_LINUX and bin_files:
+                img = str(bin_files[0])
+                try:
+                    er = _sp.run(["bash", firmae, "-c", "auto", img],
+                                  capture_output=True, text=True,
+                                  timeout=_gb_resolve_timeout("firmae", 1800),
+                                  cwd=str(Path(firmae).parent))
+                    eblob = (er.stdout or "") + "\n" + (er.stderr or "")
+                    emu_file.write_text(f"$ {firmae} -c auto {img}\n\n{eblob}\n", encoding="utf-8")
+                    if re.search(r"network reachable|True\b|listening|emulation.*success",
+                                 eblob, re.IGNORECASE):
+                        self._observe(
+                            title=f"Firmware Successfully Emulated (FirmAE) — {self.ctx.instance_key}",
+                            description=("FirmAE emulated the firmware image and brought up its "
+                                         "network stack — enabling dynamic analysis of services "
+                                         "without the physical device. See evidence for details."),
+                            tool="firmae", output_file=str(emu_file),
+                            output_text=eblob[:1200], risk="Informational")
+                except Exception as exc:
+                    emu_file.write_text(f"$ {firmae} -c auto {img}\n[ERROR/timeout: {exc}]\n",
+                                         encoding="utf-8")
+            else:
+                emu_file.write_text(
+                    "Firmware emulation skipped: FirmAE not installed at /opt/FirmAE "
+                    "or ~/FirmAE (or no firmware image / non-Linux host). Install FirmAE "
+                    "and re-run to emulate the extracted Linux firmware for dynamic analysis.\n")
+                self._observe(
+                    title=f"Firmware Emulation Not Run — {self.ctx.instance_key}",
+                    description=("Static extraction completed; dynamic emulation (FirmAE) was "
+                                 "not run because FirmAE is not installed or no Linux image was "
+                                 "available. Install FirmAE to emulate services dynamically."),
+                    tool="firmae", output_file=str(emu_file), risk="Informational")
             self._mark_complete("Firmware analysis complete")
         except Exception as e:
             self._mark_error(str(e))

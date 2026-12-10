@@ -266,6 +266,30 @@ def cycle4_usb_mitm():
     check("usbmitm: proxied True", s["proxied"] is True)
     check("usbmitm: empty log not proxied", gbx._usb_mitm_summarize("")["proxied"] is False)
 
+def cycle5_firmware():
+    print("\n== Cycle 5: firmware rootfs secret sweep ==")
+    entries = [
+        ("extracted_fw/squashfs-root/etc/shadow",
+         "root:$6$abcd$Xyz1234567890hashvalue/here:19000:0:99999:7:::\ndaemon:*:19000:0:99999:7:::\n"),
+        ("extracted_fw/squashfs-root/etc/dropbear/dropbear_rsa_host_key",
+         "-----BEGIN RSA PRIVATE KEY-----\nMIIExyz...\n-----END RSA PRIVATE KEY-----\n"),
+        ("extracted_fw/squashfs-root/etc/config.conf",
+         "wifi_ssid=Guest\nadmin_password=Sup3rSecret!\n"),
+        ("extracted_fw/squashfs-root/root/.ssh/authorized_keys",
+         "ssh-rsa AAAAB3Nz... vendor@build\n"),
+        ("extracted_fw/squashfs-root/etc/benign.conf", "color=blue\ntimeout=30\n"),
+    ]
+    res = gbx._fw_rootfs_findings(entries)
+    kinds = {r["kind"] for r in res}
+    check("fw: shadow password-hash found", "password-hash" in kinds)
+    check("fw: PEM private-key found", "private-key" in kinds)
+    check("fw: hardcoded-cred found", "hardcoded-cred" in kinds)
+    check("fw: authorized_keys found", "authorized-keys" in kinds)
+    check("fw: locked daemon acct NOT flagged",
+          not any("daemon" in r["detail"] for r in res if r["kind"] == "password-hash"))
+    check("fw: benign file yields nothing", not any("benign.conf" in r["path"] for r in res))
+    check("fw: empty entries -> []", gbx._fw_rootfs_findings([]) == [])
+
 if __name__ == "__main__":
     cycle0_predicates()
     cycle0_fhir_live()
@@ -275,6 +299,7 @@ if __name__ == "__main__":
     cycle2_bt_inquiry()
     cycle3_jtag()
     cycle4_usb_mitm()
+    cycle5_firmware()
     print(f"\n==== SMOKE RESULT: {len(PASS)} passed, {len(FAIL)} failed ====")
     if FAIL:
         print("FAILURES:", FAIL); sys.exit(1)

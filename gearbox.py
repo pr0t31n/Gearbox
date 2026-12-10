@@ -512,6 +512,7 @@ INTERFACE_MODULES: dict[str, list[str]] = {
     "Ethernet":     ["Photo", "EthernetIface", "Ethtool", "ConfigDiscovery",
                      "TrafficCollector", "DhcpServer", "NmapLive", "Nessus", "Responder",
                      "NmapPort", "BannerGrab", "Web", "Nuclei", "SSL", "SSH", "FTP", "SMB", "NFS",
+                     "Dicom", "Hl7Mllp", "Fhir",
                      "EthernetCleanup"],
     "USB":          ["Photo", "UsbPower", "Keyboard", "KeyCombos", "Mouse", "BashBunny",
                      "UsbMassStorage", "UsbEthernetAdapter"],
@@ -524,7 +525,7 @@ INTERFACE_MODULES: dict[str, list[str]] = {
     "Aux":          ["Photo", "Input", "Output"],
     "Zigbee":       ["Photo", "Sniff", "Flood"],
     "Bluetooth":    ["Photo", "Bluetooth"],
-    "DB9":          ["Photo", "SerialDetect", "CanAssess"],
+    "DB9":          ["Photo", "SerialDetect", "AstmPoct", "CanAssess"],
     "WiFi":         ["Photo", "WiFi"],
     "SubGHz":       ["Photo", "SubGHz"],
     "UWB":          ["Photo", "UWB"],
@@ -5284,6 +5285,56 @@ class BaseModule:
         # Mandatory photo of the inline tap (every connected tool must have one).
         self._require_connected_photo(
             photo_subject or f"Ethernet tap inline on [{self.ctx.instance_loc}]")
+
+    def _confirm_target_reachable(self, host: str, port: int, *, service: str = "",
+                                  out_dir: "Optional[Path]" = None,
+                                  timeout: float = 6.0):
+        """Confirm ACCESS TO THE TARGET before testing it — the target-side
+        parallel to _acquire_hardware() confirming the TOOL (v1.24).
+
+        TCP-connects to host:port, records the probe as evidence (so even the
+        reachability check is tracked), logs the result, announces it to
+        Gauntlet, and returns (reachable: bool, evidence_path: str | None).
+        A module calls this first and _mark_na's the target if it is False, so
+        a test is never reported as run against an unreachable service.
+        """
+        import socket as _sock
+        svc = service or str(port)
+        ok, detail, ev = False, "", None
+        t0 = time.monotonic()
+        try:
+            with _sock.create_connection((host, int(port)), timeout=timeout):
+                ok = True
+                detail = f"TCP connect to {host}:{port} succeeded"
+        except Exception as e:
+            detail = f"TCP connect to {host}:{port} failed: {e}"
+        dt = round((time.monotonic() - t0) * 1000)
+        state = "REACHABLE" if ok else "UNREACHABLE"
+        if ok:
+            self.ctx.logger.info(
+                f"Target {svc} {state} at {host}:{port} ({dt} ms) — access confirmed.",
+                tool=self.name)
+        else:
+            self.ctx.logger.warn(
+                f"Target {svc} {state} at {host}:{port}: {detail}", tool=self.name)
+        try:
+            console.hw_status("detected" if ok else "waiting", f"target:{svc}",
+                              f"{host}:{port} {state} ({dt} ms)", module=self.name,
+                              device=self.ctx.instance_loc)
+        except Exception:
+            pass
+        if out_dir is not None:
+            try:
+                ev_p = out_dir / (f"{host.replace('.', '_')}_{port}_"
+                                  f"{(service or 'svc').replace('/', '_')}_access.txt")
+                ev_p.write_text(
+                    f"[target-access] {svc} {host}:{port} — {state} ({dt} ms)\n{detail}\n",
+                    encoding="utf-8")
+                ev = str(ev_p)
+            except Exception as e:
+                self.ctx.logger.warn(f"Could not write target-access evidence: {e}",
+                                     tool=self.name)
+        return ok, ev
 
 
 # ---------------------------------------------------------------------------
@@ -10923,6 +10974,355 @@ class NFSModule(BaseModule):
 # ---------------------------------------------------------------------------
 # USB Modules
 # ---------------------------------------------------------------------------
+
+
+# ---------------------------------------------------------------------------
+# Medical clinical-protocol modules (software, over the established network).
+# Added v1.24. All read-only enumeration; any active injection stays manual and
+# authorized. Each confirms ACCESS TO THE TARGET (TCP reachability) before it
+# tests, verifies its CLI/tooling on the TEST system (auto-installing where it
+# can), records every probe as evidence, and marks N/A when its ports are
+# absent — so a non-medical device gets a clean N/A, never a vacuous result.
+# The network adapter's photo is captured upstream by EthernetIface/UsbEthernet,
+# so these mark their own connected-tool photo N/A (no NEW physical tool).
+# ---------------------------------------------------------------------------
+
+class DicomModule(BaseModule):
+    name            = "Dicom"
+    description     = "DICOM/PACS DIMSE exposure: unauth C-ECHO association + C-FIND PHI query"
+    concurrent_safe = True
+    _PORTS = (104, 11112, 2761, 2762)   # DIMSE + DICOM-TLS
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            import shutil as _shu, subprocess as _sp
+            hosts   = self._target_hosts()
+            out_dir = self.ctx.instance_dir / "Dicom"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            work = []
+            for ip in hosts:
+                for p in self.ctx.db.get_ports_for_host(ip, self.ctx):
+                    if p["port"] in self._PORTS:
+                        work.append((ip, p["port"]))
+            if not work:
+                self._mark_connected_photo_na("DICOM runs over the network — no tool connected")
+                self._mark_na_complete("Dicom")
+                return
+            # Tool existence on the TEST system (dcmtk — the KB/Quiver-named tool),
+            # with auto-install remediation before giving up.
+            echoscu = _shu.which("echoscu")
+            if not echoscu and _hw_ensure_cli("echoscu", apt="dcmtk", context="dicom"):
+                echoscu = _shu.which("echoscu")
+            findscu = _shu.which("findscu")
+            if not echoscu:
+                note = out_dir / "dicom_skipped.txt"
+                note.write_text("dcmtk (echoscu) not installed and auto-install failed.\n")
+                self.ctx.findings.create(
+                    ctx=self.ctx,
+                    title="DICOM testing SKIPPED — dcmtk (echoscu) not installed",
+                    description=("Gearbox found open DICOM DIMSE port(s) but dcmtk is not on "
+                                  "PATH and auto-install failed, so DICOM was NOT tested. "
+                                  "Install dcmtk (apt install dcmtk) and re-run."),
+                    tool="dcmtk", raw_output="no echoscu binary",
+                    source_type="primary", force_risk="Informational",
+                    ip=work[0][0], port=str(work[0][1]), output_file=str(note))
+                self._mark_connected_photo_na("DICOM runs over the network — no tool connected")
+                self._mark_complete("DICOM SKIPPED — dcmtk not installed")
+                return
+            exposed = 0
+            for ip, port in work:
+                ok, _ = self._confirm_target_reachable(ip, port, service="dicom", out_dir=out_dir)
+                if not ok:
+                    continue
+                sip = ip.replace(".", "_")
+                echo_out = out_dir / f"{sip}_{port}_echoscu.txt"
+                cmd = [echoscu, "-v", "-aet", "GEARBOX", "-aec", "ANY-SCP",
+                       "--timeout", "10", ip, str(port)]
+                try:
+                    r = _sp.run(cmd, capture_output=True, text=True, timeout=30)
+                    echo_out.write_text(
+                        f"$ {' '.join(cmd)}\n\n── stdout ──\n{r.stdout}\n\n── stderr ──\n{r.stderr}\n",
+                        encoding="utf-8")
+                except Exception as exc:
+                    echo_out.write_text(f"$ {' '.join(cmd)}\n[ERROR: {exc}]\n", encoding="utf-8")
+                    continue
+                blob = (r.stdout + r.stderr)
+                self._observe(
+                    title=f"DICOM Association Probe — {ip}:{port}",
+                    description=f"echoscu C-ECHO association attempt against {ip}:{port}.",
+                    tool="dcmtk", output_file=str(echo_out),
+                    output_text=blob[:1500], risk="Informational")
+                # echoscu exits 0 and prints "Received Echo Response" when the SCP
+                # accepts an unauthenticated association from an arbitrary AE title.
+                accepted = (r.returncode == 0 and
+                            ("Echo Response" in blob or "Association Accepted" in blob)
+                            and "Association Rejected" not in blob)
+                if not accepted:
+                    continue
+                self.ctx.findings.create(
+                    ctx=self.ctx,
+                    title=f"DICOM SCP Accepts Unauthenticated Association — {ip}:{port}",
+                    description=("The DICOM Service Class Provider accepted a C-ECHO "
+                                  "association from an arbitrary calling AE title with no "
+                                  "TLS and no user authentication. Any host on the network "
+                                  "can associate and issue DIMSE operations (query, store, "
+                                  "retrieve). Enforce DICOM-TLS, an AE-title allow-list, and "
+                                  "node authentication; segment the imaging VLAN."),
+                    tool="dcmtk", raw_output=blob[:2000],
+                    source_type="primary", force_risk="High",
+                    ip=ip, port=str(port), output_file=str(echo_out))
+                exposed += 1
+                # C-FIND patient-level query: is PHI queryable without auth?
+                if findscu:
+                    find_out = out_dir / f"{sip}_{port}_findscu_patient.txt"
+                    fcmd = [findscu, "-v", "-P", "-aet", "GEARBOX", "-aec", "ANY-SCP",
+                            "-k", "0008,0052=PATIENT", "-k", "0010,0010=*",
+                            "-k", "0010,0020=", "--timeout", "15", ip, str(port)]
+                    try:
+                        fr = _sp.run(fcmd, capture_output=True, text=True, timeout=40)
+                        find_out.write_text(
+                            f"$ {' '.join(fcmd)}\n\n── stdout ──\n{fr.stdout}\n\n── stderr ──\n{fr.stderr}\n",
+                            encoding="utf-8")
+                        fblob = fr.stdout + fr.stderr
+                        if re.search(r"\(0010,0010\)|PatientName|Find Response", fblob) \
+                                and "0 responses" not in fblob.lower():
+                            self.ctx.findings.create(
+                                ctx=self.ctx,
+                                title=f"DICOM Unauthenticated Patient-Data Query (C-FIND) — PHI Exposed — {ip}:{port}",
+                                description=("An unauthenticated patient-level C-FIND returned "
+                                              "patient identifiers from the PACS/modality. "
+                                              "Protected health information is queryable by any "
+                                              "network host. Enforce DICOM-TLS + authentication "
+                                              "and restrict query/retrieve to authorised AE "
+                                              "titles."),
+                                tool="dcmtk", raw_output=fblob[:2000],
+                                source_type="primary", force_risk="Critical",
+                                force_classification="Validated",
+                                ip=ip, port=str(port), output_file=str(find_out))
+                    except Exception as exc:
+                        find_out.write_text(f"$ {' '.join(fcmd)}\n[ERROR: {exc}]\n", encoding="utf-8")
+            self._mark_connected_photo_na("DICOM runs over the network — no tool connected")
+            self._mark_complete(f"DICOM: {exposed} unauthenticated SCP(s) of {len(work)} port(s)")
+        except Exception as e:
+            self.ctx.logger.error(f"DICOM module failed: {e}", exc=e, tool="dicom")
+            self._mark_error(str(e))
+
+
+class Hl7MllpModule(BaseModule):
+    name            = "Hl7Mllp"
+    description     = "HL7 v2 MLLP listener discovery + cleartext/no-auth confirmation (read-only)"
+    concurrent_safe = True
+    _PORTS = (2575, 6661, 6000, 6001, 6002, 7777, 1234, 8888)
+    _SB, _EB = b"\x0b", b"\x1c\x0d"      # MLLP start-block / end-block framing
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            import socket as _sock
+            hosts   = self._target_hosts()
+            out_dir = self.ctx.instance_dir / "Hl7Mllp"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            work = []
+            for ip in hosts:
+                for p in self.ctx.db.get_ports_for_host(ip, self.ctx):
+                    if p["port"] in self._PORTS:
+                        work.append((ip, p["port"]))
+            if not work:
+                self._mark_connected_photo_na("HL7/MLLP runs over the network — no tool connected")
+                self._mark_na_complete("Hl7Mllp")
+                return
+            confirmed = 0
+            for ip, port in work:
+                ok, _ = self._confirm_target_reachable(ip, port, service="hl7-mllp", out_dir=out_dir)
+                if not ok:
+                    continue
+                sip = ip.replace(".", "_")
+                out_file = out_dir / f"{sip}_{port}_mllp.txt"
+                # Read-only probe: a QRY^A19 patient *query* (not an order/result),
+                # with a synthetic query id, MLLP-framed. An MSA/ACK reply with MLLP
+                # framing confirms an unauthenticated cleartext HL7 interface without
+                # creating or mutating any clinical record.
+                msh = ("MSH|^~\\&|GEARBOX|TEST|RECV|FAC|"
+                       "20260101000000||QRY^A19|GBX0001|P|2.5\r"
+                       "QRD|20260101000000|R|I|GBX-PROBE|||1^RD|0|ALL\r")
+                payload = self._SB + msh.encode("latin-1") + self._EB
+                reply = b""
+                try:
+                    with _sock.create_connection((ip, port), timeout=8) as s:
+                        s.settimeout(6)
+                        s.sendall(payload)
+                        try:
+                            while len(reply) < 8192:
+                                chunk = s.recv(2048)
+                                if not chunk:
+                                    break
+                                reply += chunk
+                                if self._EB[-1:] in chunk:
+                                    break
+                        except _sock.timeout:
+                            pass
+                except Exception as exc:
+                    out_file.write_text(f"MLLP probe error {ip}:{port}: {exc}\n")
+                    continue
+                hexdump = reply.hex(" ") if reply else "(no reply)"
+                printable = reply.decode("latin-1", "replace")
+                out_file.write_text(
+                    f"MLLP probe {ip}:{port}\nsent (read-only QRY^A19 query):\n{msh}\n\n"
+                    f"reply ({len(reply)} bytes):\n{printable}\n\nhex:\n{hexdump}\n",
+                    encoding="utf-8")
+                self._observe(
+                    title=f"HL7/MLLP Probe — {ip}:{port}",
+                    description=f"MLLP framing probe (read-only QRY^A19) against {ip}:{port}.",
+                    tool="hl7-mllp", output_file=str(out_file),
+                    output_text=printable[:1000], risk="Informational")
+                is_mllp = (self._SB in reply or b"MSA" in reply or b"MSH" in reply
+                           or b"ACK" in reply)
+                if not is_mllp:
+                    continue
+                confirmed += 1
+                self.ctx.findings.create(
+                    ctx=self.ctx,
+                    title=f"HL7 v2 MLLP Interface Accepts Unauthenticated Cleartext Messages — {ip}:{port}",
+                    description=("The port answered an unauthenticated MLLP message with an HL7 "
+                                  "ACK/MSA over cleartext TCP — no TLS and no sender "
+                                  "authentication. HL7 v2 carries full PHI (demographics, "
+                                  "orders, results) in cleartext, so any network host can read "
+                                  "or inject clinical messages. Wrap MLLP in TLS (MLLPS), "
+                                  "require a sender allow-list / mutual auth at the integration "
+                                  "engine, and segment the interface network. NOTE: active "
+                                  "message injection must stay manual and separately authorised."),
+                    tool="hl7-mllp", raw_output=printable[:2000],
+                    source_type="primary", force_risk="High",
+                    ip=ip, port=str(port), output_file=str(out_file))
+            self._mark_connected_photo_na("HL7/MLLP runs over the network — no tool connected")
+            self._mark_complete(f"HL7/MLLP: {confirmed} unauthenticated listener(s) of {len(work)} port(s)")
+        except Exception as e:
+            self.ctx.logger.error(f"HL7/MLLP module failed: {e}", exc=e, tool="hl7-mllp")
+            self._mark_error(str(e))
+
+
+class FhirModule(BaseModule):
+    name            = "Fhir"
+    description     = "FHIR / SMART-on-FHIR exposure: capability statement, SMART config, unauth resource read"
+    concurrent_safe = True
+    _PORTS = (80, 443, 8080, 8443, 8181, 9443, 443)
+
+    def _get(self, url: str, timeout: float = 10.0):
+        """GET a URL (TLS verification disabled for self-signed test targets).
+        Returns (status:int|None, body:str, err:str)."""
+        import urllib.request, ssl
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        req = urllib.request.Request(url, headers={
+            "Accept": "application/fhir+json, application/json",
+            "User-Agent": "Gearbox-DeviceAssessment"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+                return resp.status, resp.read(65536).decode("utf-8", "replace"), ""
+        except Exception as e:
+            code = getattr(e, "code", None)
+            body = ""
+            try:
+                body = e.read(16384).decode("utf-8", "replace")  # HTTPError has a body
+            except Exception:
+                pass
+            return code, body, str(e)
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            hosts   = self._target_hosts()
+            out_dir = self.ctx.instance_dir / "Fhir"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            work = []
+            for ip in hosts:
+                for p in self.ctx.db.get_ports_for_host(ip, self.ctx):
+                    if p["port"] in self._PORTS:
+                        work.append((ip, p["port"]))
+            work = sorted(set(work))
+            if not work:
+                self._mark_connected_photo_na("FHIR runs over the network — no tool connected")
+                self._mark_na_complete("Fhir")
+                return
+            servers = 0
+            for ip, port in work:
+                ok, _ = self._confirm_target_reachable(ip, port, service="fhir", out_dir=out_dir)
+                if not ok:
+                    continue
+                scheme = "https" if port in (443, 8443, 9443) else "http"
+                sip = ip.replace(".", "_")
+                base = f"{scheme}://{ip}:{port}"
+                # 1) CapabilityStatement — confirms this is actually a FHIR server.
+                is_fhir = False
+                for mpath in ("/metadata", "/fhir/metadata", "/r4/metadata"):
+                    st, body, _ = self._get(base + mpath)
+                    cap_out = out_dir / f"{sip}_{port}_metadata{mpath.replace('/','_')}.txt"
+                    cap_out.write_text(f"GET {base+mpath}\nstatus={st}\n\n{body[:8000]}\n")
+                    if st == 200 and re.search(r'"resourceType"\s*:\s*"CapabilityStatement"', body):
+                        is_fhir = True
+                        fhir_base = base + mpath.rsplit("/", 1)[0]
+                        fver = (re.search(r'"fhirVersion"\s*:\s*"([^"]+)"', body) or [None, "?"])[1]
+                        self._observe(
+                            title=f"FHIR Server Detected — {ip}:{port}",
+                            description=f"FHIR CapabilityStatement at {base+mpath} (fhirVersion {fver}).",
+                            tool="fhir", output_file=str(cap_out),
+                            output_text=body[:1200], risk="Informational")
+                        break
+                if not is_fhir:
+                    continue
+                servers += 1
+                # 2) FHIR served without TLS.
+                if scheme == "http":
+                    self.ctx.findings.create(
+                        ctx=self.ctx,
+                        title=f"FHIR API Served Without TLS — {ip}:{port}",
+                        description=("The FHIR API is served over plaintext HTTP. FHIR carries "
+                                      "PHI and bearer tokens; without TLS both are exposed to "
+                                      "anyone on-path. Serve FHIR over HTTPS only and redirect "
+                                      "HTTP."),
+                        tool="fhir", raw_output=f"{base}/metadata reachable over http",
+                        source_type="primary", force_risk="Medium",
+                        ip=ip, port=str(port), output_file=str(cap_out))
+                # 3) SMART-on-FHIR config present? (its presence is GOOD — auth expected.)
+                st, sbody, _ = self._get(base + "/.well-known/smart-configuration")
+                smart_out = out_dir / f"{sip}_{port}_smart_configuration.txt"
+                smart_out.write_text(f"GET {base}/.well-known/smart-configuration\nstatus={st}\n\n{sbody[:8000]}\n")
+                smart_present = (st == 200 and "authorization_endpoint" in sbody)
+                self._observe(
+                    title=f"FHIR SMART Configuration — {ip}:{port}",
+                    description=("SMART-on-FHIR authorization config "
+                                 + ("present (OAuth2 expected)" if smart_present
+                                    else "absent/unreadable")),
+                    tool="fhir", output_file=str(smart_out),
+                    output_text=sbody[:800], risk="Informational")
+                # 4) Unauthenticated PHI read (BOLA) — the key risk check.
+                for rpath in ("/Patient?_count=1", "/fhir/Patient?_count=1",
+                              "/r4/Patient?_count=1"):
+                    st, body, _ = self._get(base + rpath)
+                    r_out = out_dir / f"{sip}_{port}_patient_read{rpath.split('?')[0].replace('/','_')}.txt"
+                    r_out.write_text(f"GET {base+rpath}\nstatus={st}\n\n{body[:8000]}\n")
+                    if st == 200 and re.search(r'"resourceType"\s*:\s*"(Bundle|Patient)"', body):
+                        self.ctx.findings.create(
+                            ctx=self.ctx,
+                            title=f"Unauthenticated FHIR Patient Read (BOLA) — PHI Exposed — {ip}:{port}",
+                            description=("A Patient resource query returned 200 with FHIR patient "
+                                          "data WITHOUT any authorization header — a broken "
+                                          "object-level authorization (BOLA) exposure of PHI. "
+                                          "Require SMART-on-FHIR OAuth2 bearer tokens on every "
+                                          "resource endpoint and enforce patient-compartment "
+                                          "scoping."),
+                            tool="fhir", raw_output=body[:2000],
+                            source_type="primary", force_risk="Critical",
+                            force_classification="Validated",
+                            ip=ip, port=str(port), output_file=str(r_out))
+                        break
+            self._mark_connected_photo_na("FHIR runs over the network — no tool connected")
+            self._mark_complete(f"FHIR: {servers} server(s) of {len(work)} port(s)")
+        except Exception as e:
+            self.ctx.logger.error(f"FHIR module failed: {e}", exc=e, tool="fhir")
+            self._mark_error(str(e))
 
 
 # ---------------------------------------------------------------------------
@@ -20478,6 +20878,150 @@ class SerialConsoleLoginModule(BaseModule):
             self._mark_error(str(e))
 
 
+class AstmPoctModule(BaseModule):
+    name        = "AstmPoct"
+    description = "ASTM E1381 / POCT1-A lab-analyzer serial link: framing detection + cleartext-PHI check"
+
+    # ASTM E1381 low-level control bytes
+    _ENQ, _ACK, _NAK, _STX, _ETX, _ETB, _EOT = 0x05, 0x06, 0x15, 0x02, 0x03, 0x17, 0x04
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            out_dir = self.ctx.instance_dir / "AstmPoct"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            # Detect-first serial adapter (same kind the SerialDetect module uses),
+            # watch for plug-in, MANDATORY photo of the analyzer link. Placing the
+            # cable on the analyzer's data port is the one irreducible act.
+            desc = self._acquire_hardware(
+                kind="lab-analyzer serial link (ASTM/POCT)",
+                kinds={"serial"},
+                tty_glob="/dev/ttyUSB*",
+                probe=lambda: bool(_db9_discover_serial_ports()),
+                connect_hint=("Connect the DB9/serial adapter to the lab analyzer's / "
+                              "point-of-care device's data (LIS) port — the ASTM E1381 "
+                              f"RS-232 link — at [{self.ctx.instance_loc}]."),
+                photo_subject=(f"ASTM/POCT serial link to analyzer at [{self.ctx.instance_loc}]"),
+                timeout=180)
+            if not desc:
+                self._mark_skipped("No analyzer serial link connected (operator skipped)")
+                return
+            try:
+                import serial as _pyserial
+            except Exception:
+                if _hw_ensure_module("serial", "pyserial", context="astm"):
+                    import serial as _pyserial  # noqa: F401
+                else:
+                    note = out_dir / "astm_skipped.txt"
+                    note.write_text("pyserial not installed and auto-install failed.\n")
+                    self.ctx.findings.create(
+                        ctx=self.ctx,
+                        title="ASTM/POCT testing SKIPPED — pyserial not installed",
+                        description=("Gearbox could not read the serial link because pyserial "
+                                      "is not installed and auto-install failed. Install "
+                                      "pyserial (pip install pyserial) and re-run."),
+                        tool="pyserial", raw_output="no pyserial",
+                        source_type="primary", force_risk="Informational",
+                        ip="", port=str(self.ctx.instance_loc), output_file=str(note))
+                    self._mark_complete("ASTM/POCT SKIPPED — pyserial not installed")
+                    return
+            import serial as _pyserial
+            devs = _db9_discover_serial_ports()
+            if not devs:
+                self._mark_skipped("No serial device node found for the analyzer link")
+                return
+            dev = devs[0]
+            # Reuse a baud detected by SerialDetect if present, else try ASTM-common bauds.
+            saved_baud = self.ctx.progress.get_module_status(
+                self.ctx.subdevice_key, self.ctx.interface,
+                self.ctx.instance_key, "_serial_baud")
+            bauds = []
+            if saved_baud and str(saved_baud).isdigit():
+                bauds.append(int(saved_baud))
+            for b in (9600, 19200, 38400):
+                if b not in bauds:
+                    bauds.append(b)
+            raw = b""
+            used_baud = None
+            for b in bauds:
+                try:
+                    with _pyserial.Serial(dev, b, timeout=1) as sp:
+                        self.ctx.logger.info(
+                            f"Reading ASTM/POCT link on {dev} @ {b} baud (listen-only, ~12s)…",
+                            tool="astm")
+                        import time as _t
+                        end = _t.monotonic() + 12
+                        buf = b""
+                        while _t.monotonic() < end:
+                            chunk = sp.read(256)
+                            if chunk:
+                                buf += chunk
+                            if len(buf) > 8192:
+                                break
+                        if buf:
+                            raw, used_baud = buf, b
+                            break
+                except Exception as exc:
+                    self.ctx.logger.warn(f"Serial read at {b} baud failed: {exc}", tool="astm")
+            cap = out_dir / f"{self.ctx.file_prefix}_astm_capture.bin"
+            cap.write_bytes(raw)
+            txt = out_dir / f"{self.ctx.file_prefix}_astm_capture.txt"
+            printable = raw.decode("latin-1", "replace")
+            txt.write_text(
+                f"device: {dev}\nbaud: {used_baud}\nbytes: {len(raw)}\n\n"
+                f"── printable ──\n{printable}\n\n── hex ──\n{raw.hex(' ')}\n",
+                encoding="utf-8")
+            self._observe(
+                title=f"ASTM/POCT Serial Capture — [{self.ctx.instance_loc}]",
+                description=(f"Listen-only capture of the analyzer link on {dev} "
+                             f"@ {used_baud} baud ({len(raw)} bytes)."),
+                tool="astm", output_file=str(txt),
+                output_text=printable[:1000], risk="Informational")
+            if not raw:
+                self._mark_complete("ASTM/POCT: no serial traffic observed (idle link?)")
+                return
+            # Detect ASTM E1381 framing: ENQ/ACK handshake and/or STX..ETX frames.
+            ctrl = set(raw)
+            has_handshake = self._ENQ in ctrl and (self._ACK in ctrl or self._NAK in ctrl)
+            has_frames    = self._STX in ctrl and (self._ETX in ctrl or self._ETB in ctrl)
+            # ASTM E1394 record types appear as '<n>H|', 'P|', 'O|', 'R|', 'L|' with '|' delimiters.
+            looks_astm = bool(re.search(r"[0-9]?[HPORLMQC]\|", printable)) or has_frames
+            if has_handshake or has_frames or looks_astm:
+                self.ctx.findings.create(
+                    ctx=self.ctx,
+                    title=f"ASTM/LIS Serial Link Carries Cleartext Lab Data — [{self.ctx.instance_loc}]",
+                    description=("The analyzer's ASTM E1381/E1394 (LIS01/LIS02) serial link was "
+                                  "observed exchanging data in cleartext with no encryption or "
+                                  "authentication native to the protocol. Patient results and "
+                                  "demographics traverse this cable in the clear. Protect the "
+                                  "physical cable path and the data-manager endpoint, restrict "
+                                  "physical access to the port, and where supported move the link "
+                                  "to an authenticated/encrypted transport (POCT1-A over TLS)."),
+                    tool="astm", raw_output=printable[:2000],
+                    source_type="primary", force_risk="High",
+                    ip="", port=str(self.ctx.instance_loc), output_file=str(txt))
+                # Escalate if identifiable PHI/result records are present.
+                if re.search(r"(^|\r|\n)[0-9]?P\|", printable) or \
+                   re.search(r"(^|\r|\n)[0-9]?R\|", printable):
+                    self.ctx.findings.create(
+                        ctx=self.ctx,
+                        title=f"ASTM/LIS Cleartext PHI / Result Records Observed — [{self.ctx.instance_loc}]",
+                        description=("Patient (P) and/or result (R) ASTM records were observed in "
+                                      "cleartext on the analyzer link — protected health "
+                                      "information is exposed to anyone with physical access to "
+                                      "the cable or data-manager path."),
+                        tool="astm", raw_output=printable[:2000],
+                        source_type="primary", force_risk="Critical",
+                        force_classification="Validated",
+                        ip="", port=str(self.ctx.instance_loc), output_file=str(txt))
+            self._mark_complete(
+                f"ASTM/POCT: {len(raw)} bytes @ {used_baud} baud — "
+                f"framing={'yes' if (has_handshake or has_frames) else 'inconclusive'}")
+        except Exception as e:
+            self.ctx.logger.error(f"ASTM/POCT module failed: {e}", exc=e, tool="astm")
+            self._mark_error(str(e))
+
+
 class RFIDDeepReadModule(BaseModule):
     name        = "RFIDDeepRead"
     description = "Extended RFID enumeration via mfoc / mfcuk / nfc-list"
@@ -20585,6 +21129,9 @@ _MODULE_REGISTRY: dict[str, type] = {
     "SMB":              SMBModule,
     "NFS":              NFSModule,
     "FTP":              FTPModule,
+    "Dicom":            DicomModule,
+    "Hl7Mllp":          Hl7MllpModule,
+    "Fhir":             FhirModule,
     "UsbPower":         UsbPowerModule,
     "Keyboard":         KeyboardModule,
     "KeyCombos":        KeyCombosModule,
@@ -20606,6 +21153,7 @@ _MODULE_REGISTRY: dict[str, type] = {
     "Flood":            ZigbeeFloodModule,
     "Bluetooth":        BluetoothModule,
     "SerialDetect":     SerialDetectModule,
+    "AstmPoct":         AstmPoctModule,
     "CanAssess":        CanAssessModule,
     "RFIDSniff":        RFIDSniffModule,
     "RFIDReplay":       RFIDReplayModule,
@@ -20720,7 +21268,8 @@ class InstanceOrchestrator:
         """
         sequential_pre  = ["Photo", "EthernetIface", "Ethtool", "ConfigDiscovery",
                            "TrafficCollector", "DhcpServer"]
-        phase2_concurrent = ["BannerGrab", "Web", "Nuclei", "SSL", "SSH", "FTP", "SMB", "NFS"]
+        phase2_concurrent = ["BannerGrab", "Web", "Nuclei", "SSL", "SSH", "FTP", "SMB", "NFS",
+                             "Dicom", "Hl7Mllp", "Fhir"]
 
         # Register ctx so _ethernet_shutdown_cleanup() can reach Responder/Nessus
         # if a SIGINT, SIGTERM, or "Cancel" fires mid-assessment.

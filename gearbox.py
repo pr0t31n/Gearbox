@@ -13823,6 +13823,21 @@ _BT_KNOWN_ATTACKS = [
 ]
 
 
+def _bt_parse_inquiry(text: str) -> list:
+    """Parse 'hcitool scan' (BR/EDR inquiry) or 'lescan' output ('MAC  name'
+    per line) into [{mac,name}]. Pure/testable. Skips header lines."""
+    out = []
+    for line in (text or "").splitlines():
+        m = re.match(r"\s*([0-9A-Fa-f:]{17})\s*(.*)$", line)
+        if not m:
+            continue
+        name = m.group(2).strip()
+        if name.lower() in ("", "(unknown)", "n/a"):
+            name = ""
+        out.append({"mac": m.group(1).upper(), "name": name})
+    return out
+
+
 class BluetoothModule(BaseModule):
     """
     Zero-knowledge Bluetooth (BR/EDR + BLE) security assessment.
@@ -14003,13 +14018,23 @@ class BluetoothModule(BaseModule):
                 run_tool(["bash", "-c",
                           "timeout 15 hcitool lescan --duplicates || true"],
                          self.ctx, tool_name="hcitool", output_file=lescan, timeout=25)
-                for line in lescan.read_text(errors="replace").splitlines():
-                    m = re.match(r"\s*([0-9A-Fa-f:]{17})\s+(.*)$", line)
-                    if m:
-                        devices.append({"mac": m.group(1).upper(),
-                                        "addr_type": "", "name": m.group(2).strip(),
-                                        "rssi": "", "uuids": [], "company_ids": [],
-                                        "raw": []})
+                for d in _bt_parse_inquiry(lescan.read_text(errors="replace")):
+                    devices.append({"mac": d["mac"], "addr_type": "", "name": d["name"],
+                                    "rssi": "", "uuids": [], "company_ids": [], "raw": []})
+            except Exception:
+                pass
+
+        # hcitool scan (BR/EDR inquiry) fallback — Classic devices that do not
+        # advertise like BLE are only found by an inquiry scan, not lescan.
+        if _bt_which("hcitool"):
+            try:
+                cscan = out_dir / f"{self.ctx.file_prefix}_hcitool_scan.txt"
+                run_tool(["bash", "-c", "timeout 15 hcitool scan || true"],
+                         self.ctx, tool_name="hcitool", output_file=cscan, timeout=25)
+                for d in _bt_parse_inquiry(cscan.read_text(errors="replace")):
+                    devices.append({"mac": d["mac"], "addr_type": "public(BR/EDR)",
+                                    "name": d["name"], "rssi": "", "uuids": [],
+                                    "company_ids": [], "raw": []})
             except Exception:
                 pass
 

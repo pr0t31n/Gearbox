@@ -225,12 +225,25 @@ def cycle1_can_enum():
     check("can enum: 7E8 classic-format DLC parsed", ids.get("7E8", {}).get("dlcs") == [3])
     check("can enum: empty capture -> {}", gbx._dbcan_enumerate_ids("no can frames here") == {})
 
+def cycle2_bt_inquiry():
+    print("\n== Cycle 2: BT Classic inquiry parser ==")
+    scan = ("Scanning ...\n"
+            "\t00:11:22:33:44:55\tTarget Pump\n"
+            "\tAA:BB:CC:DD:EE:FF\tn/a\n"
+            "garbage line without mac\n")
+    r = gbx._bt_parse_inquiry(scan)
+    check("bt inquiry: 2 devices parsed", len(r) == 2)
+    check("bt inquiry: mac+name", r[0] == {"mac": "00:11:22:33:44:55", "name": "Target Pump"})
+    check("bt inquiry: n/a name blanked", r[1]["name"] == "")
+    check("bt inquiry: header skipped", all(x["mac"] != "" for x in r))
+
 if __name__ == "__main__":
     cycle0_predicates()
     cycle0_fhir_live()
     cycle0_hl7_live()
     cycle0_dicom_mock()
     cycle1_can_enum()
+    cycle2_bt_inquiry()
     print(f"\n==== SMOKE RESULT: {len(PASS)} passed, {len(FAIL)} failed ====")
     if FAIL:
         print("FAILURES:", FAIL); sys.exit(1)

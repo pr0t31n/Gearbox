@@ -2877,6 +2877,27 @@
           "result": ""
         }
       ]
+    },
+    {
+      "name": "Bluetooth Classic (BR/EDR) Security",
+      "test_cases": [
+        {
+          "title": "BR/EDR Inquiry Scan & SDP Service Enumeration",
+          "testing_tools": [
+            "BluetoothModule",
+            "hcitool",
+            "sdptool",
+            "btmgmt"
+          ],
+          "finding_mapping": [],
+          "methodology": [
+            "Discover BR/EDR devices via dual-mode scan (btmgmt/bluetoothctl) with an hcitool inquiry-scan fallback for Classic-only devices that do not advertise like BLE.",
+            "Enumerate each device's SDP service records (sdptool browse).",
+            "Record discovered devices and services; BR/EDR CVE triage (KNOB/BIAS/BLUFFS/BLURtooth/BrakTooth) is handled by the unified Bluetooth pairing/exploitation phases."
+          ],
+          "result": ""
+        }
+      ]
     }
   ]
 }

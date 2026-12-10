@@ -735,8 +735,10 @@
           "title": "Unauthenticated Vulnerability Scanning",
           "testing_tools": [
             "NessusModule",
+            "OpenVASModule",
             "NmapPortModule",
             "nessus",
+            "openvas",
             "nmap",
             "Ethernet cable"
           ],
@@ -758,7 +760,9 @@
           "title": "Authenticated Vulnerability Scanning",
           "testing_tools": [
             "NessusModule",
+            "OpenVASModule",
             "nessus",
+            "openvas",
             "Ethernet cable"
           ],
           "finding_mapping": [

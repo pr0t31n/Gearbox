@@ -378,6 +378,63 @@ def cycle9_os_enum():
              "### SUID\n/usr/bin/passwd\n/usr/bin/su\n### WORLDWRITE\n### CREDS\n")
     check("osenum: clean host -> no findings", gbx._os_enum_findings(clean) == [])
 
+def cycle10_openvas_parse():
+    print("\n== Cycle 10: OpenVAS/GVM report parser (_openvas_parse_results) ==")
+    sample = """<get_reports_response>
+      <report><results>
+        <result>
+          <name>OpenSSL CCS Injection</name>
+          <host>10.0.0.5<hostname>dev</hostname></host>
+          <port>443/tcp</port>
+          <threat>High</threat>
+          <severity>7.4</severity>
+          <qod><value>80</value><type>remote_banner</type></qod>
+          <description>Host is vulnerable to CVE-2014-0224.</description>
+          <nvt oid="1.3.6.1.4.1.25623.1.0.105042">
+            <name>OpenSSL CCS Injection</name>
+            <cvss_base>7.4</cvss_base>
+            <tags>cvss_base_vector=AV:N/AC:M/Au:N/C:P/I:P/A:N|summary=CCS injection|solution=Upgrade OpenSSL.</tags>
+            <refs><ref type="cve" id="CVE-2014-0224"/><ref type="url" id="http://x"/></refs>
+          </nvt>
+        </result>
+        <result>
+          <name>Low-QoD guess</name><host>10.0.0.6</host><port>80/tcp</port>
+          <threat>Medium</threat><severity>5.0</severity>
+          <qod><value>30</value></qod>
+          <nvt oid="1.3.6.1.4.1.25623.1.0.1"><name>x</name></nvt>
+        </result>
+        <result>
+          <name>Just a log line</name><host>10.0.0.5</host><port>general/tcp</port>
+          <threat>Log</threat><severity>0.0</severity><qod><value>98</value></qod>
+          <nvt oid="1.3.6.1.4.1.25623.1.0.2"><name>x</name></nvt>
+        </result>
+        <result>
+          <name>Informational note</name><host>10.0.0.7</host><port>22/tcp</port>
+          <threat>Alarm</threat><severity>0.0</severity><qod><value>99</value></qod>
+          <nvt oid="1.3.6.1.4.1.25623.1.0.3"><name>x</name></nvt>
+        </result>
+      </results></report>
+    </get_reports_response>"""
+    r = gbx._openvas_parse_results(sample)
+    titles = [f["title"] for f in r]
+    check("openvas: exactly 1 finding survives filters", len(r) == 1)
+    check("openvas: CCS Injection kept", "OpenSSL CCS Injection" in titles)
+    check("openvas: low-QoD (<70) dropped", "Low-QoD guess" not in titles)
+    check("openvas: Log threat dropped", "Just a log line" not in titles)
+    check("openvas: Informational (sev 0) dropped", "Informational note" not in titles)
+    if r:
+        f = r[0]
+        check("openvas: severity 7.4 -> High", f["risk"] == "High")
+        check("openvas: host parsed (children stripped)", f["host"] == "10.0.0.5")
+        check("openvas: port number parsed", f["port"] == "443")
+        check("openvas: CVE extracted from refs", f["cves"] == ["CVE-2014-0224"])
+        check("openvas: solution from nvt tags", "Upgrade OpenSSL" in f["solution"])
+        check("openvas: CVSS vector from tags", f["cvss_vector"].startswith("AV:N"))
+        check("openvas: QoD captured", f["qod"] == 80)
+        check("openvas: NVT oid captured", f["oid"].endswith("105042"))
+    check("openvas: malformed XML -> []", gbx._openvas_parse_results("<not") == [])
+    check("openvas: empty -> []", gbx._openvas_parse_results("") == [])
+
 if __name__ == "__main__":
     cycle0_predicates()
     cycle0_fhir_live()
@@ -392,6 +449,7 @@ if __name__ == "__main__":
     cycle7_nac()
     cycle8_sdc()
     cycle9_os_enum()
+    cycle10_openvas_parse()
     print(f"\n==== SMOKE RESULT: {len(PASS)} passed, {len(FAIL)} failed ====")
     if FAIL:
         print("FAILURES:", FAIL); sys.exit(1)

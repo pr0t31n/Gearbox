@@ -510,7 +510,7 @@ REQUIRED_TOOLS: list[dict] = [
 # ---------------------------------------------------------------------------
 INTERFACE_MODULES: dict[str, list[str]] = {
     "Ethernet":     ["Photo", "EthernetIface", "Ethtool", "ConfigDiscovery",
-                     "TrafficCollector", "DhcpServer", "NmapLive", "NacAssess", "Nessus", "Responder",
+                     "TrafficCollector", "DhcpServer", "NmapLive", "NacAssess", "Nessus", "OpenVAS", "Responder",
                      "NmapPort", "BannerGrab", "Web", "Nuclei", "SSL", "SSH", "FTP", "SMB", "NFS",
                      "Dicom", "Hl7Mllp", "Fhir", "PoctTcp", "Sdc11073",
                      "EthernetCleanup"],
@@ -7365,6 +7365,93 @@ class NessusModule(BaseModule):
 # OpenVAS Module
 # ---------------------------------------------------------------------------
 
+def _openvas_parse_results(xml_text: str, qod_min: int = 70) -> list:
+    """Pure, testable parser for a GVM/OpenVAS GMP report (get_report XML).
+
+    Returns a de-duplicated list of finding dicts. Mirrors Greenbone's own
+    default triage: skips Log/Debug/False-Positive threats, Informational
+    severity (CVSS 0), and results below the Quality-of-Detection threshold
+    (default 70). Pulls the solution/summary and CVSS vector from the NVT
+    <solution>/<tags> and CVEs from <refs>. Safe on malformed/empty input.
+    """
+    import xml.etree.ElementTree as _ET
+
+    def _risk(sev):
+        try:
+            s = float(sev)
+        except (TypeError, ValueError):
+            return "Informational"
+        if s >= 9.0: return "Critical"
+        if s >= 7.0: return "High"
+        if s >= 4.0: return "Medium"
+        if s > 0.0:  return "Low"
+        return "Informational"
+
+    def _tags(nvt):
+        d = {}
+        if nvt is not None:
+            for part in (nvt.findtext("tags") or "").split("|"):
+                if "=" in part:
+                    k, _, v = part.partition("=")
+                    d[k.strip().lower()] = v.strip()
+        return d
+
+    out, seen = [], set()
+    try:
+        root = _ET.fromstring(xml_text)
+    except Exception:
+        return out
+    for result in root.iter("result"):
+        threat = (result.findtext("threat") or "").strip().lower()
+        if threat in ("log", "debug", "false positive"):
+            continue
+        sev = result.findtext("severity") or "0"
+        risk = _risk(sev)
+        if risk == "Informational":
+            continue
+        qv = result.findtext("qod/value")
+        if qv is not None and qv.strip().isdigit() and int(qv) < qod_min:
+            continue
+        nvt = result.find("nvt")
+        oid = nvt.get("oid", "") if nvt is not None else ""
+        host = (result.findtext("host") or "").strip()
+        port_raw = (result.findtext("port") or "").strip()
+        port = port_raw.split("/")[0] if "/" in port_raw else port_raw
+        key = (oid, host, port_raw)
+        if key in seen:
+            continue
+        seen.add(key)
+        name = (result.findtext("name")
+                or (nvt.findtext("name") if nvt is not None else None)
+                or "Unknown OpenVAS Finding").strip()
+        tags = _tags(nvt)
+        description = (result.findtext("description") or "").strip() or tags.get("summary", "")
+        solution = (nvt.findtext("solution") or "").strip() if nvt is not None else ""
+        if not solution:
+            solution = tags.get("solution", "")
+        cvss_vector = tags.get("cvss_base_vector", "")
+        if not cvss_vector and nvt is not None:
+            cvss_vector = (nvt.findtext("severities/severity/value") or "").strip()
+        cves = []
+        if nvt is not None:
+            refs = nvt.find("refs")
+            if refs is not None:
+                cves = [r.get("id") for r in refs.iter("ref")
+                        if r.get("type") == "cve" and r.get("id")]
+        try:
+            sev_f = float(sev)
+        except (TypeError, ValueError):
+            sev_f = 0.0
+        out.append({
+            "title": name, "risk": risk, "severity": sev_f,
+            "cvss_vector": cvss_vector, "host": host, "port": port,
+            "oid": oid, "cves": cves, "description": description,
+            "solution": solution,
+            "qod": int(qv) if (qv and qv.strip().isdigit()) else None,
+        })
+    return out
+
+
 class OpenVASModule(BaseModule):
     name            = "OpenVAS"
     description     = "Run OpenVAS/GVM vulnerability scan against discovered hosts"
@@ -7594,63 +7681,58 @@ class OpenVASModule(BaseModule):
         return self._parse_openvas_xml(out_path)
 
     def _parse_openvas_xml(self, xml_path: Path) -> int:
-        count = 0
-        def _risk(sev_str):
-            try:
-                s = float(sev_str)
-            except (TypeError, ValueError):
-                return "Informational"
-            if s >= 9.0: return "Critical"
-            if s >= 7.0: return "High"
-            if s >= 4.0: return "Medium"
-            if s > 0.0:  return "Low"
-            return "Informational"
-
         try:
-            import xml.etree.ElementTree as ET
-            tree = ET.parse(str(xml_path))
-            root = tree.getroot()
-            results_elem = root.find(".//results") or root
-            for result in results_elem.iter("result"):
-                sev = (result.findtext("severity") or "0")
-                risk = _risk(sev)
-                threat = (result.findtext("threat") or "").strip().lower()
-                if threat in ("log", "debug", "false positive", ""):
-                    continue
-                if risk == "Informational":
-                    continue
-                name = (result.findtext("name") or "Unknown OpenVAS Finding")
-                host_el = result.find("host")
-                ip = host_el.text.strip() if host_el is not None and host_el.text else ""
-                port_str = (result.findtext("port") or "0")
-                port = port_str.split("/")[0] if "/" in port_str else port_str
-                description = (result.findtext("description") or "").strip()
-                nvt = result.find("nvt")
-                oid = nvt.get("oid", "") if nvt is not None else ""
-                solution = ""
-                if nvt is not None:
-                    solution = (nvt.findtext("solution") or "").strip()
-                cves = []
-                refs = result.find("nvt/refs") if nvt is not None else None
-                if refs is not None:
-                    cves = [r.get("id") for r in refs.iter("ref")
-                            if r.get("type") == "cve" and r.get("id")]
-                self.ctx.create_finding(
-                    title=name,
-                    description=description[:400],
-                    tool="openvas",
-                    tool_risk=risk,
-                    cve_ids=cves,
-                    affected_component=f"{ip}:{port}",
-                    remediation=solution,
-                    source_type="primary",
-                    ip=ip, port=port,
-                    output_file=str(xml_path),
-                )
-                count += 1
+            xml_text = xml_path.read_text(encoding="utf-8", errors="replace")
         except Exception as e:
-            self.ctx.logger.warn(f"Could not parse OpenVAS XML: {e}")
-        return count
+            self.ctx.logger.warn(f"Could not read OpenVAS XML: {e}", tool="openvas")
+            return 0
+        results = _openvas_parse_results(xml_text)
+
+        # Flat CSV summary alongside the raw XML, for quick operator triage.
+        try:
+            import csv as _csv
+            csv_path = xml_path.parent / "openvas_findings.csv"
+            with open(csv_path, "w", newline="", encoding="utf-8") as fh:
+                w = _csv.writer(fh)
+                w.writerow(["risk", "severity", "qod", "host", "port",
+                            "nvt_oid", "cves", "name", "solution"])
+                for r in results:
+                    w.writerow([r["risk"], r["severity"],
+                                r["qod"] if r["qod"] is not None else "",
+                                r["host"], r["port"], r["oid"],
+                                ";".join(r["cves"]), r["title"],
+                                (r["solution"] or "")[:300]])
+            self.ctx.logger.info(
+                f"OpenVAS: {len(results)} finding(s) → {csv_path.name}", tool="openvas")
+        except Exception as e:
+            self.ctx.logger.warn(f"Could not write OpenVAS CSV: {e}", tool="openvas")
+
+        for r in results:
+            desc = r["description"][:600]
+            extra = []
+            if r["cvss_vector"]:
+                extra.append(f"CVSS: {r['cvss_vector']}")
+            if r["qod"] is not None:
+                extra.append(f"QoD: {r['qod']}%")
+            if r["oid"]:
+                extra.append(f"NVT OID: {r['oid']}")
+            if extra:
+                desc = (desc + "\n\n" + "  ".join(extra)).strip()
+            self.ctx.findings.create(
+                ctx=self.ctx,
+                title=r["title"],
+                description=desc,
+                tool="openvas",
+                raw_output=(r["description"] or r["title"])[:2000],
+                tool_risk=r["risk"],
+                cve_ids=r["cves"],
+                affected_component=f"{r['host']}:{r['port']}" if r["port"] else r["host"],
+                remediation=r["solution"],
+                source_type="primary",
+                ip=r["host"], port=str(r["port"]),
+                output_file=str(xml_path),
+            )
+        return len(results)
 
 
 # ---------------------------------------------------------------------------
@@ -23076,6 +23158,8 @@ class InstanceOrchestrator:
         # is accurate. IMPORTANT: read _network_configured from in-memory state
         # RIGHT NOW, before any concurrent _reload_from_disk() call can delete it.
         nessus_future: Future = None
+        openvas_future: Future = None
+        openvas_executor = None
         nessus_cls = registry.get("Nessus")
         if nessus_cls and not self.ctx.progress.is_module_complete(
                 self.ctx.subdevice_key, self.ctx.interface,
@@ -23101,8 +23185,9 @@ class InstanceOrchestrator:
                     pass
 
             if net_ip and net_ip not in ("pending", "skipped"):
-                # Inject IP onto context so NessusModule reads it without touching progress
+                # Inject IP onto context so Nessus/OpenVAS read it without touching progress
                 self.ctx._nessus_net_cfg = net_ip
+                self.ctx._openvas_net_cfg = net_ip
                 # Pre-mark running so the Evidence tab shows "running" immediately.
                 # Live hosts are confirmed above, so this status is accurate.
                 self.ctx.progress.set_module_status(
@@ -23127,6 +23212,33 @@ class InstanceOrchestrator:
                     f"  [Nessus] N/A — no network configuration for "
                     f"{self.ctx.instance_key}", "WARNING")
                 nessus_cls(self.ctx)._mark_na("No network configuration established")
+
+        # ── Launch OpenVAS in a background thread (scanner alt./complement) ───
+        # Scheduled whenever OpenVAS is registered and not skipped; the module
+        # self-skips if python-gvm, the gvmd socket, credentials, network config
+        # or live targets are missing, so it is always safe to schedule. Running
+        # both scanners gives cross-coverage; use --skip-openvas / --skip-nessus
+        # to pick a single scanner.
+        openvas_cls = registry.get("OpenVAS")
+        if (openvas_cls and not getattr(self.ctx, "skip_openvas", False)
+                and not self.ctx.progress.is_module_complete(
+                    self.ctx.subdevice_key, self.ctx.interface,
+                    self.ctx.instance_key, "OpenVAS")):
+            self.ctx.progress.set_module_status(
+                self.ctx.subdevice_key, self.ctx.interface,
+                self.ctx.instance_key, "OpenVAS", "running",
+            )
+            console.status_update(
+                self.ctx.subdevice_key, self.ctx.interface,
+                self.ctx.instance_key, "OpenVAS", "running",
+            )
+            openvas_executor = ThreadPoolExecutor(
+                max_workers=1, thread_name_prefix="openvas-bg")
+            openvas_future = openvas_executor.submit(self._run_one, "OpenVAS", registry)
+            console.log(
+                f"  [OpenVAS] Background scan scheduled for "
+                f"{self.ctx.instance_key} — pipeline continues "
+                f"(self-skips if GVM is not configured).", "INFO")
 
         # ── Launch Responder in a background thread ───────────────────────────
         # Responder poisons LLMNR/NBT-NS while the rest of the scan runs.
@@ -23187,6 +23299,23 @@ class InstanceOrchestrator:
                 console.log(f"  [Nessus] Background scan error: {e}", "ERROR")
             finally:
                 executor.shutdown(wait=False)
+
+        # ── Wait for OpenVAS (runs in parallel with Nessus / the pipeline) ────
+        if openvas_future is not None:
+            try:
+                console.log(
+                    f"  [OpenVAS] Waiting for background scan to complete "
+                    f"({self.ctx.instance_key})…", "INFO")
+                openvas_future.result(timeout=10800)  # 3-hour hard ceiling
+            except TimeoutError:
+                console.log(
+                    "  [OpenVAS] Scan exceeded 3-hour limit — abandoning wait. "
+                    "Thread will self-terminate.", "WARNING")
+            except Exception as e:
+                console.log(f"  [OpenVAS] Background scan error: {e}", "ERROR")
+            finally:
+                if openvas_executor is not None:
+                    openvas_executor.shutdown(wait=False)
 
         # ── NOW signal Responder to stop (after Nessus + all phase2 done) ────
         if getattr(self.ctx, '_responder_stop_event', None):

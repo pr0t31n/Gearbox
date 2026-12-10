@@ -11,8 +11,6 @@
 
 from __future__ import annotations
 
-VERSION = Path(__file__).resolve().parent.joinpath("VERSION").read_text().strip()
-
 import argparse         # stdlib — CLI argument parsing
 import csv              # stdlib — risk-map CSV parsing and findings export
 import ipaddress        # stdlib — CIDR / IP address validation
@@ -36,6 +34,9 @@ from dataclasses import dataclass, field  # stdlib — ModuleContext and finding
 from datetime import datetime           # stdlib — timestamps in findings and logs
 from pathlib import Path                # stdlib — cross-platform output directory management
 from typing import Any, Optional        # stdlib — type hints
+
+# Must follow `from pathlib import Path` above (regression fixed in v1.23).
+VERSION = Path(__file__).resolve().parent.joinpath("VERSION").read_text().strip()
 
 # §13b/§14j/§14k: run-dir audit logger (scan.log + scan.log.json + errors.log).
 try:
@@ -1090,6 +1091,11 @@ def _fix_acronyms(text: str) -> str:
 
 GB_LOG_PREFIX     = "__GB_LOG__:"
 GB_OBS_PREFIX     = "__GB_OBSERVATION__:"
+# v1.23 — hardware auto-detection live-UI tokens (non-modal banner + inventory).
+# __GB_HWWAIT__     : Gearbox is waiting for a tool to be connected (listen-for-plug-in).
+# __GB_HWDETECTED__ : a tool was auto-detected and is being prepared.
+GB_HWWAIT_PREFIX     = "__GB_HWWAIT__:"
+GB_HWDETECTED_PREFIX = "__GB_HWDETECTED__:"
 
 # Concurrency limits
 # Concurrency limits tuned for Raspberry Pi 5 (4× Cortex-A76, 16 GB RAM).
@@ -2766,6 +2772,37 @@ class Console:
                    "skipped": "~", "na": "—"}.get(status, "·")
             print(f"  {sym} [{interface}/{instance}] {module}: {status.upper()}"
                   + (f" — {detail}" if detail else ""))
+
+    def hw_status(self, state: str, kind: str, detail: str = "",
+                  module: str = "HardwareSetup", device: dict = None) -> None:
+        """Emit a non-modal hardware-setup banner update (v1.23).
+
+        state == 'waiting'  -> __GB_HWWAIT__     (listen-for-plug-in banner)
+        state == 'detected' -> __GB_HWDETECTED__ (auto-detected / preparing banner)
+        These are ephemeral live-UI signals; the modal prompt is reserved for
+        irreducible human actions only.
+        """
+        payload = {
+            "state":     state,
+            "kind":      kind,
+            "detail":    detail,
+            "module":    module,
+            "device":    device or {},
+            "timestamp": datetime.now().isoformat(),
+        }
+        if self._runlog is not None:
+            try:
+                self._runlog.event(
+                    f"hardware {state}: {kind}" + (f" — {detail}" if detail else ""))
+            except Exception:
+                pass
+        prefix = GB_HWDETECTED_PREFIX if state == "detected" else GB_HWWAIT_PREFIX
+        if not self._tty:
+            sys.stdout.write(prefix + json.dumps(payload) + "\n")
+            sys.stdout.flush()
+        else:
+            sym = {"waiting": "⏳", "detected": "🔌"}.get(state, "·")
+            print(f"  {sym} HARDWARE [{kind}]: {detail or state}")
 
     def emit_observation(
         self,
@@ -4947,8 +4984,18 @@ class BaseModule:
         )
 
     def _prompt_connected_photo(self, connection_description: str = "") -> None:
-        """Prompt for a photo of the testing tool connected to this instance.
-        Tracks as '{ModuleName}ConnectedPhoto' in progress."""
+        """Photo of the testing tool connected to this instance.
+
+        Operator policy (v1.23): a photo of every tool connected to the target
+        is MANDATORY, so this delegates to _require_connected_photo (which
+        re-prompts instead of offering 'skip').  Tracked as
+        '{ModuleName}ConnectedPhoto' in progress for the roadmap/status chart.
+        """
+        self._require_connected_photo(connection_description)
+
+    def _prompt_connected_photo_optional(self, connection_description: str = "") -> None:
+        """Legacy skippable connected-photo prompt (retained for rare cases where
+        a photo genuinely cannot be required).  Prefer _prompt_connected_photo."""
         prog_key = f"{self.name}ConnectedPhoto"
         if self.ctx.progress.is_module_complete(
                 self.ctx.subdevice_key, self.ctx.interface,
@@ -5006,6 +5053,147 @@ class BaseModule:
             self.ctx.subdevice_key, self.ctx.interface,
             self.ctx.instance_key, prog_key, "na",
             reason or "Parent module skipped or N/A")
+
+    def _require_connected_photo(self, connection_description: str = "",
+                                 max_attempts: int = 6) -> bool:
+        """MANDATORY photo of the testing tool connected to this instance.
+
+        Operator policy (v1.23): every tool connected to the target MUST have a
+        picture.  Unlike _prompt_connected_photo this does not offer a 'skip';
+        it re-prompts until a photo is uploaded.  The bounded max_attempts is a
+        safety valve for headless/TTY runs — on exhaustion the roadmap entry is
+        marked 'skipped' with a loud detail and an observation is recorded so
+        the omission is visible rather than silent.  Returns True if captured.
+        """
+        prog_key = f"{self.name}ConnectedPhoto"
+        if self.ctx.progress.is_module_complete(
+                self.ctx.subdevice_key, self.ctx.interface,
+                self.ctx.instance_key, prog_key):
+            return True
+
+        join_interfaces = self.ctx.config.get("join_interfaces") or []
+        join_url        = join_interfaces[0]["url"] if join_interfaces else ""
+        if not connection_description:
+            connection_description = f"testing tool connected to [{self.ctx.instance_loc}]"
+
+        name_slug = self.name.lower().replace(" ", "_")
+        photo_dir = self.ctx.instance_dir / f"{self.name}ConnectedPhoto"
+        photo_dir.mkdir(parents=True, exist_ok=True)
+        dest = photo_dir / f"{self.ctx.file_prefix}_{name_slug}_connected_photo.jpg"
+
+        for attempt in range(max_attempts):
+            base = (f"REQUIRED photo — upload a picture showing the "
+                    f"{connection_description}. A photo of every connected tool "
+                    f"is mandatory and cannot be skipped.")
+            if attempt > 0:
+                base = (f"(No photo received yet — attempt {attempt + 1}/"
+                        f"{max_attempts}.) " + base)
+            if join_url:
+                iface_lines = "\n" + "\n".join(
+                    f"  [{i['name']}]  {i['url']}" for i in join_interfaces)
+                msg = base + (f"\n  Scan a QR code or visit a URL on your mobile "
+                              f"device:{iface_lines}")
+            else:
+                msg = base + ("\n  Visit the Gauntlet web interface on a mobile "
+                              "device to upload the photo.")
+            answer = self._prompt(
+                msg, prompt_type="file", skippable=False,
+                join_url=join_url, join_interfaces=join_interfaces)
+            if answer and answer.lower() not in ("skip", "") and os.path.exists(answer):
+                try:
+                    shutil.copy2(answer, str(dest))
+                except Exception:
+                    pass
+                self.ctx.progress.set_module_status(
+                    self.ctx.subdevice_key, self.ctx.interface,
+                    self.ctx.instance_key, prog_key, "complete",
+                    "Connected-tool photo captured (mandatory)")
+                return True
+
+        # Exhausted without a photo — make the gap loud on the roadmap.
+        self.ctx.progress.set_module_status(
+            self.ctx.subdevice_key, self.ctx.interface,
+            self.ctx.instance_key, prog_key, "skipped",
+            "MANDATORY connected-tool photo NOT captured")
+        self._observe(
+            title=f"Mandatory connected-tool photo missing — {self.name}",
+            description=(f"The required photo of the {connection_description} was "
+                         f"not captured after {max_attempts} attempts. Operator "
+                         f"policy requires a photo of every tool connected to the "
+                         f"target."),
+            tool=self.name)
+        return False
+
+    def _acquire_hardware(self, *, kind: str, connect_hint: str,
+                          kinds: set = None, ids: list = None,
+                          tty_glob: str = None, probe=None,
+                          flash_hint: str = "", photo_subject: str = "",
+                          timeout: int = 180, poll: float = 2.0,
+                          require_photo: bool = True) -> Optional[dict]:
+        """Detect-first acquisition of a physical testing tool (v1.23).
+
+        Returns a device-descriptor dict on success, or None if the operator
+        skipped / nothing appeared.  Pauses only when a human action is truly
+        required (connect a board, flash firmware), and even then WATCHES for
+        the plug-in instead of blocking on a 'Ready' click:
+
+          1. Tool already attached  -> announce, no prompt.
+          2. Else announce what to connect (+ Quiver flash hint) and poll
+             HardwareWatcher until it appears, continuing automatically.
+          3. On timeout, a single skippable retry/skip prompt.
+
+        On success a MANDATORY connected-tool photo is captured (require_photo);
+        on skip the connected-photo entry is marked N/A so the roadmap/status
+        chart stays accurate.
+        """
+        def _ilog(m):
+            self.ctx.logger.info(m, tool=self.name)
+
+        watcher = HardwareWatcher(logfn=_ilog)
+        desc = watcher.identify(kinds=kinds, ids=ids, tty_glob=tty_glob, probe=probe)
+
+        if not desc:
+            hint = connect_hint
+            if flash_hint:
+                hint += f"  (flash/provision first via Quiver: {flash_hint})"
+            console.hw_status("waiting", kind,
+                              f"Connect the {kind} for [{self.ctx.instance_loc}]: {hint}",
+                              module=self.name)
+            _ilog(f"Waiting for {kind} — {hint}. Listening for the plug-in; "
+                  f"will continue automatically once detected …")
+            desc = watcher.wait_for(kinds=kinds, ids=ids, tty_glob=tty_glob,
+                                    probe=probe, timeout=timeout, poll=poll)
+            while not desc:
+                ans = self._prompt(
+                    f"No {kind} detected yet. Connect it now — Gearbox will "
+                    f"auto-detect it — or skip this test.",
+                    options=[f"Keep waiting for the {kind}", "Skip this test"],
+                    prompt_type="choice", skippable=True)
+                low = (ans or "").lower()
+                if "skip" in low or low.strip() == "2":
+                    break
+                desc = watcher.wait_for(kinds=kinds, ids=ids, tty_glob=tty_glob,
+                                        probe=probe, timeout=timeout, poll=poll)
+
+        if desc:
+            label = desc.get("name", "device")
+            extra = ""
+            if desc.get("vid") and desc.get("pid"):
+                extra = f" (0x{desc['vid']}:0x{desc['pid']})"
+            elif desc.get("node"):
+                extra = f" ({desc['node']})"
+            _ilog(f"Detected {kind}: {label}{extra} — preparing as testing tool.")
+            console.hw_status("detected", kind, f"Detected {label}{extra}",
+                              module=self.name, device=desc)
+            if require_photo:
+                subj = photo_subject or (f"{label} ({kind}) connected to "
+                                         f"[{self.ctx.instance_loc}]")
+                self._require_connected_photo(subj)
+            return desc
+
+        # Operator skipped — keep the roadmap honest.
+        self._mark_connected_photo_na(f"{kind} not connected")
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -16050,6 +16238,51 @@ def _smartcard_pcscd_running() -> bool:
         return False
 
 
+def _smartcard_start_pcscd() -> bool:
+    """Auto-start the PC/SC daemon (v1.23 — was previously only warned about).
+
+    Tries systemd, then SysV service, then launching pcscd directly.  Returns
+    True once pcscd is running.
+    """
+    if _smartcard_pcscd_running():
+        return True
+    for cmd in (["systemctl", "start", "pcscd"],
+                ["systemctl", "start", "pcscd.socket"],
+                ["service", "pcscd", "start"],
+                ["pcscd"]):
+        if not shutil.which(cmd[0]):
+            continue
+        try:
+            subprocess.run(cmd, capture_output=True, text=True, timeout=12)
+        except Exception:
+            continue
+        time.sleep(0.6)
+        if _smartcard_pcscd_running():
+            return True
+    return _smartcard_pcscd_running()
+
+
+def _smartcard_reader_present() -> bool:
+    """Quick, bounded check for an attached PC/SC reader."""
+    if _smartcard_which("opensc-tool"):
+        try:
+            r = subprocess.run(["opensc-tool", "--list-readers"],
+                               capture_output=True, text=True, timeout=6)
+            if _smartcard_parse_readers((r.stdout or "") + (r.stderr or "")):
+                return True
+        except Exception:
+            pass
+    if _smartcard_which("pcsc_scan"):
+        try:
+            r = subprocess.run(["bash", "-c", "timeout 4 pcsc_scan -r || true"],
+                               capture_output=True, text=True, timeout=8)
+            if _smartcard_parse_readers((r.stdout or "") + (r.stderr or "")):
+                return True
+        except Exception:
+            pass
+    return False
+
+
 def _smartcard_parse_atr(text: str) -> str:
     """Extract the first ATR hex string from pcsc_scan / opensc-tool output."""
     if not text:
@@ -16250,18 +16483,29 @@ class SmartCardModule(BaseModule):
             self._mark_complete("SmartCard SKIPPED — pcsc-tools/opensc not installed")
             return False
 
-        self._prompt(
-            f"Connect the Identiv SCR3310 (USB-A or USB-C) PC/SC reader and insert the "
-            f"smart card under test for [{self.ctx.instance_loc}]. Ensure pcscd is running. "
-            f"Press Enter to begin detection.",
-            options=["Ready"], prompt_type="choice")
-        self._prompt_connected_photo(
-            f"Identiv SCR3310 PC/SC reader connected for [{self.ctx.instance_loc}]")
-
-        if not _smartcard_pcscd_running():
+        # Auto-start the PC/SC daemon so reader enumeration works (v1.23 —
+        # previously this only warned the operator).
+        if _smartcard_start_pcscd():
+            self.ctx.logger.info("pcscd is running.", tool=self.name)
+        else:
             self.ctx.logger.warn(
-                "pcscd does not appear to be running — detection may fail. "
-                "Start it with: sudo systemctl start pcscd", tool=self.name)
+                "Could not start pcscd automatically — detection may fail. "
+                "Try: sudo systemctl start pcscd", tool=self.name)
+
+        # Detect-first: watch for the PC/SC reader to be plugged in (no blind
+        # 'Ready' click) and require a mandatory connected-tool photo.
+        desc = self._acquire_hardware(
+            kind="PC/SC smart-card reader",
+            kinds={"smartcard"},
+            probe=_smartcard_reader_present,
+            connect_hint=(
+                f"Connect the Identiv SCR3310 (or any PC/SC) reader and insert "
+                f"the smart card under test for [{self.ctx.instance_loc}]."),
+            photo_subject=(f"PC/SC reader connected for [{self.ctx.instance_loc}]"),
+            timeout=180)
+        if not desc:
+            self._mark_complete("SmartCard SKIPPED — no PC/SC reader connected")
+            return False
         return True
 
     # ── Phase 1 — reader + card presence detection ──────────────────────────
@@ -17718,40 +17962,870 @@ class LoRaModule(BaseModule):
 # ---------------------------------------------------------------------------
 # DB9 / Serial + CAN Modules
 # ---------------------------------------------------------------------------
-# Dynamic imports of helper scripts (same directory as gearbox.py).
-# _SD_AVAILABLE  = serial_detect.py loaded successfully (requires pyserial)
-# _CD_AVAILABLE  = can_detect.py loaded successfully (requires iproute2/candump)
+# Hardware auto-detection layer + first-class Serial/CAN detection.
+#
+# v1.23 — "detect-first, pause only when blocked".  CAN and serial detection
+# are now INTEGRATED directly into gearbox.py; there is no external
+# can_detect.py / serial_detect.py dependency any more (the logic originated in
+# pr0t31n/DB9-Tools and has been hardened here to work out of the gate).
+#
+# The HardwareWatcher below is the shared capability every module that drives a
+# physical testing tool plugged into the Gearbox host should use: snapshot the
+# host's USB / tty / net / dev state, optionally ask the operator to connect a
+# tool, then WATCH for the plug-in and identify it — pausing only when a human
+# action is genuinely required.
 # ---------------------------------------------------------------------------
 
-def _db9_load_helpers():
-    """Load serial_detect and can_detect modules from the gearbox directory."""
-    import importlib.util as _iu
-    _dir = Path(__file__).parent
+_IS_LINUX = sys.platform.startswith("linux")
+_IS_MAC   = sys.platform == "darwin"
 
-    sd_mod, sd_ok = None, False
+
+def _hwlog(msg: str, level: str = "INFO") -> None:
+    """Route hardware-layer messages through the Gearbox console (TTY or token)."""
     try:
-        _sp = _dir / "serial_detect.py"
-        _ss = _iu.spec_from_file_location("serial_detect", _sp)
-        sd_mod = _iu.module_from_spec(_ss)
-        _ss.loader.exec_module(sd_mod)
-        sd_ok = True
+        console.log(msg, level)
     except Exception:
-        pass
+        # Console not ready (e.g. import-time) — fall back to stderr so the
+        # message is never lost.
+        try:
+            sys.stderr.write(f"[{level}] {msg}\n")
+        except Exception:
+            pass
 
-    cd_mod, cd_ok = None, False
+
+def _hwerr(context: str, msg: str, exc: Exception = None) -> None:
+    """ALWAYS-written hardware error (never suppressed, even when a later
+    remediation succeeds) so the root cause can be fixed in code.  Prefixed
+    [hw/<context>] so Gauntlet's reader routes it into the error buffer."""
+    detail = f": {type(exc).__name__}: {exc}" if exc is not None else ""
+    _hwlog(f"[hw/{context}] {msg}{detail}", "ERROR")
+
+
+def _hwwarn(context: str, msg: str, exc: Exception = None) -> None:
+    """Always-written recoverable-condition warning (also routed to the error
+    buffer by Gauntlet)."""
+    detail = f": {type(exc).__name__}: {exc}" if exc is not None else ""
+    _hwlog(f"[hw/{context}] {msg}{detail}", "WARNING")
+
+
+def _hw_is_root() -> bool:
     try:
-        _cp = _dir / "can_detect.py"
-        _cs = _iu.spec_from_file_location("can_detect", _cp)
-        cd_mod = _iu.module_from_spec(_cs)
-        _cs.loader.exec_module(cd_mod)
-        cd_ok = True
+        return hasattr(os, "geteuid") and os.geteuid() == 0
     except Exception:
-        pass
-
-    return sd_mod, sd_ok, cd_mod, cd_ok
+        return False
 
 
-_SD_MOD, _SD_AVAILABLE, _CD_MOD, _CD_AVAILABLE = _db9_load_helpers()
+def _hw_ensure_cli(cli: str, *, apt: str = None, pip: str = None,
+                   context: str = "ensure") -> bool:
+    """Ensure CLI *cli* is available; if not, LOG the gap (always) then attempt
+    an obvious fix (apt-get / pip) before giving up.  The missing-tool error is
+    written even when the install later succeeds, so the deployment gap is
+    visible and gets fixed in install.py.  Returns True if available afterwards.
+    """
+    if shutil.which(cli):
+        return True
+    _hwerr(context, f"required tool '{cli}' not found on PATH "
+                    f"(deployment gap — should be provisioned by Gearbox install.py)")
+    if apt and shutil.which("apt-get") and _hw_is_root():
+        _hwwarn(context, f"attempting remediation: apt-get install -y {apt}")
+        try:
+            r = subprocess.run(["apt-get", "install", "-y", apt],
+                               capture_output=True, text=True, timeout=240)
+            if r.returncode != 0:
+                _hwerr(context, f"apt-get install {apt} failed (rc={r.returncode}); "
+                                f"stderr: {(r.stderr or '').strip()[:300]}")
+        except Exception as e:
+            _hwerr(context, f"apt-get install {apt} raised", e)
+    if not shutil.which(cli) and pip:
+        _hwwarn(context, f"attempting remediation: pip install {pip}")
+        try:
+            r = subprocess.run([sys.executable, "-m", "pip", "install", pip],
+                               capture_output=True, text=True, timeout=240)
+            if r.returncode != 0:
+                _hwerr(context, f"pip install {pip} failed (rc={r.returncode})")
+        except Exception as e:
+            _hwerr(context, f"pip install {pip} raised", e)
+    ok = bool(shutil.which(cli))
+    if ok:
+        _hwwarn(context, f"remediation succeeded: '{cli}' now available")
+    else:
+        _hwerr(context, f"remediation exhausted: '{cli}' still unavailable")
+    return ok
+
+
+def _hw_ensure_module(mod: str, pip_pkg: str, context: str = "ensure") -> bool:
+    """Like _hw_ensure_cli but for an importable Python module (e.g. pyserial).
+    Always logs the missing-module gap, attempts pip install, logs the outcome.
+    """
+    import importlib
+    try:
+        importlib.import_module(mod)
+        return True
+    except Exception as e:
+        _hwerr(context, f"Python module '{mod}' not importable "
+                        f"(deployment gap — should be in requirements)", e)
+    _hwwarn(context, f"attempting remediation: pip install {pip_pkg}")
+    try:
+        r = subprocess.run([sys.executable, "-m", "pip", "install", pip_pkg],
+                           capture_output=True, text=True, timeout=240)
+        if r.returncode != 0:
+            _hwerr(context, f"pip install {pip_pkg} failed (rc={r.returncode}); "
+                            f"stderr: {(r.stderr or '').strip()[:300]}")
+            return False
+    except Exception as e:
+        _hwerr(context, f"pip install {pip_pkg} raised", e)
+        return False
+    try:
+        importlib.invalidate_caches()
+        importlib.import_module(mod)
+        _hwwarn(context, f"remediation succeeded: '{mod}' now importable")
+        return True
+    except Exception as e:
+        _hwerr(context, f"module '{mod}' still not importable after install", e)
+        return False
+
+
+def _hw_modprobe(*modules, context: str = "modprobe") -> None:
+    """Best-effort `modprobe` of kernel modules, with the outcome logged."""
+    if not shutil.which("modprobe"):
+        _hwwarn(context, "modprobe unavailable — cannot load kernel modules "
+                         f"{list(modules)}")
+        return
+    for mod in modules:
+        try:
+            r = subprocess.run(["modprobe", mod], capture_output=True,
+                               text=True, timeout=10)
+            if r.returncode != 0:
+                _hwwarn(context, f"modprobe {mod} failed (rc={r.returncode}); "
+                                 f"stderr: {(r.stderr or '').strip()[:200]}")
+        except Exception as e:
+            _hwwarn(context, f"modprobe {mod} raised", e)
+
+
+# ── Known testing-tool USB signatures ──────────────────────────────────────
+# key -> {"name", "kind", "ids":[(vid,pid)...], "tty":bool}
+# Wrong/overlapping IDs only cause a fall-back to prompting, never a failure.
+HW_SIGNATURES: dict = {
+    "rtl_sdr":        {"name": "RTL-SDR",                         "kind": "sdr",       "ids": [("0bda", "2838"), ("0bda", "2832")]},
+    "hackrf":         {"name": "HackRF One",                      "kind": "sdr",       "ids": [("1d50", "6089"), ("1d50", "cc15"), ("1fc9", "000c")]},
+    "yardstick":      {"name": "YARD Stick One",                  "kind": "subghz",    "ids": [("1d50", "605b"), ("1d50", "6048")]},
+    "ubertooth":      {"name": "Ubertooth One",                   "kind": "bt",        "ids": [("1d50", "6002"), ("1d50", "6001")]},
+    "proxmark3":      {"name": "Proxmark3",                       "kind": "rfid",      "ids": [("9ac4", "4b8f"), ("2d2d", "504d")]},
+    "cc2531":         {"name": "TI CC2531",                       "kind": "zigbee",    "ids": [("0451", "16a8")]},
+    "nrf52840_dongle":{"name": "Nordic nRF52840 Dongle",         "kind": "bt",        "ids": [("1915", "521f"), ("1915", "c00a"), ("1366", "1055")]},
+    "canable_gs":     {"name": "CANable (gs_usb/candleLight)",    "kind": "can",       "ids": [("1d50", "606f")]},
+    "canable_slcan":  {"name": "CANable (slcan firmware)",        "kind": "can",       "ids": [("0483", "5740")], "tty": True},
+    "pcan_usb":       {"name": "PEAK PCAN-USB",                   "kind": "can",       "ids": [("0c72", "000c"), ("0c72", "000d")]},
+    "cantact":        {"name": "CANtact",                         "kind": "can",       "ids": [("16d0", "117e")]},
+    "scr3310":        {"name": "Identiv SCR3310 PC/SC reader",    "kind": "smartcard", "ids": [("04e6", "5116"), ("04e6", "512b"), ("04e6", "5810")]},
+    "stlink":         {"name": "ST-Link (V2/V2.1/V3)",           "kind": "jtag",      "ids": [("0483", "3748"), ("0483", "374b"), ("0483", "374e"), ("0483", "374f"), ("0483", "3752")]},
+    "jlink":          {"name": "SEGGER J-Link",                  "kind": "jtag",      "ids": [("1366", "0101"), ("1366", "0105"), ("1366", "1015"), ("1366", "1051"), ("1366", "1057")]},
+    "ft2232":         {"name": "FTDI FT2232 (JTAG/SPI)",         "kind": "jtag",      "ids": [("0403", "6010"), ("0403", "6011"), ("0403", "6014")]},
+    "ch341a":         {"name": "CH341A SPI programmer",          "kind": "spi",       "ids": [("1a86", "5512")]},
+    "buspirate":      {"name": "Bus Pirate",                     "kind": "jtag",      "ids": [("04d8", "fb00")]},
+    "sonoff_zb":      {"name": "Sonoff ZBDongle-E (CP210x)",     "kind": "zigbee",    "ids": [("10c4", "ea60")], "tty": True},
+    "alfa_acm":       {"name": "Alfa AWUS036ACM (MT7612U)",      "kind": "wifi",      "ids": [("0e8d", "7612")]},
+    "alfa_nha":       {"name": "Alfa AWUS036NHA (AR9271)",       "kind": "wifi",      "ids": [("0cf3", "9271")]},
+    "alfa_ach":       {"name": "Alfa AWUS036ACH (RTL8812AU)",    "kind": "wifi",      "ids": [("0bda", "8812"), ("0bda", "881a")]},
+    "cp210x":         {"name": "CP210x USB-serial bridge",       "kind": "serial",    "ids": [("10c4", "ea60")], "tty": True},
+    "ftdi_serial":    {"name": "FTDI USB-serial bridge",         "kind": "serial",    "ids": [("0403", "6001"), ("0403", "6015")], "tty": True},
+    "ch340":          {"name": "CH340 USB-serial bridge",        "kind": "serial",    "ids": [("1a86", "7523"), ("1a86", "5523")], "tty": True},
+    "pl2303":         {"name": "PL2303 USB-serial bridge",       "kind": "serial",    "ids": [("067b", "2303")], "tty": True},
+    "heltec_uwb":     {"name": "Heltec/Qorvo UWB dongle",        "kind": "uwb",       "ids": [("2fe3", "0100")], "tty": True},
+}
+
+# Kernel modules to try when a USB CAN adapter is present but no canX exists yet.
+_CAN_USB_DRIVERS = {
+    "canable_gs": "gs_usb",
+    "cantact":    "gs_usb",
+    "pcan_usb":   "peak_usb",
+}
+
+
+def _usb_inventory() -> dict:
+    """Return {(vid,pid): [ {product,manufacturer,serial} ... ]} for attached USB devices."""
+    import glob as _g
+    inv: dict = {}
+    if _IS_LINUX:
+        for d in _g.glob("/sys/bus/usb/devices/*"):
+            vp = os.path.join(d, "idVendor")
+            pp = os.path.join(d, "idProduct")
+            if not (os.path.isfile(vp) and os.path.isfile(pp)):
+                continue
+            try:
+                vid = open(vp).read().strip().lower()
+                pid = open(pp).read().strip().lower()
+            except Exception as e:
+                _hwwarn("usb-inv", f"could not read idVendor/idProduct under {d}", e)
+                continue
+
+            def _rd(name, _d=d):
+                # Absent per-device attrs are normal — not every node has them.
+                try:
+                    return open(os.path.join(_d, name)).read().strip()
+                except Exception:
+                    return ""
+            inv.setdefault((vid, pid), []).append(
+                {"product": _rd("product"), "manufacturer": _rd("manufacturer"),
+                 "serial": _rd("serial")})
+    elif _IS_MAC:
+        try:
+            out = subprocess.run(["system_profiler", "SPUSBDataType", "-json"],
+                                 capture_output=True, text=True, timeout=20).stdout
+            data = json.loads(out or "{}")
+
+            def _walk(items):
+                for it in items or []:
+                    v = str(it.get("vendor_id", ""))
+                    p = str(it.get("product_id", ""))
+                    if v and p:
+                        vid = v.split()[0].replace("0x", "").lower()
+                        pid = p.split()[0].replace("0x", "").lower()
+                        inv.setdefault((vid, pid), []).append(
+                            {"product": it.get("_name", ""),
+                             "manufacturer": it.get("manufacturer", ""),
+                             "serial": it.get("serial_num", "")})
+                    _walk(it.get("_items"))
+            _walk(data.get("SPUSBDataType"))
+        except Exception as e:
+            _hwwarn("usb-inv", "system_profiler USB enumeration failed", e)
+    return inv
+
+
+def _tty_inventory() -> set:
+    """Return the set of USB-ish serial device nodes present."""
+    import glob as _g
+    pats = ["/dev/ttyACM*", "/dev/ttyUSB*", "/dev/tty.usb*", "/dev/tty.SLAB*",
+            "/dev/tty.wch*", "/dev/cu.usb*", "/dev/cu.SLAB*"]
+    nodes: set = set()
+    for p in pats:
+        nodes.update(_g.glob(p))
+    return nodes
+
+
+def _net_inventory() -> set:
+    """Return the set of network-interface names present."""
+    names: set = set()
+    try:
+        if _IS_LINUX:
+            out = subprocess.run(["ip", "-o", "link", "show"],
+                                 capture_output=True, text=True, timeout=5).stdout
+            for line in out.splitlines():
+                m = re.match(r"\d+:\s+([^:@]+)", line)
+                if m:
+                    names.add(m.group(1).strip())
+        else:
+            out = subprocess.run(["ifconfig", "-l"],
+                                 capture_output=True, text=True, timeout=5).stdout
+            names.update(out.split())
+    except Exception as e:
+        _hwwarn("net-inv", "network-interface enumeration failed", e)
+    return names
+
+
+def _dev_glob(pattern: str) -> set:
+    import glob as _g
+    try:
+        return set(_g.glob(pattern))
+    except Exception as e:
+        _hwwarn("dev-glob", f"glob {pattern} failed", e)
+        return set()
+
+
+def _hw_snapshot() -> dict:
+    """Capture the host's current hardware surface."""
+    return {
+        "usb": _usb_inventory(),
+        "tty": _tty_inventory(),
+        "net": _net_inventory(),
+        "cec": _dev_glob("/dev/cec*"),
+        "i2c": _dev_glob("/dev/i2c-*"),
+    }
+
+
+def _match_usb_signatures(usb: dict, kinds=None) -> list:
+    """Return descriptors for every attached USB device matching a known signature."""
+    out = []
+    for key, sig in HW_SIGNATURES.items():
+        if kinds and sig.get("kind") not in kinds:
+            continue
+        for (vid, pid) in sig.get("ids", []):
+            if (vid, pid) in usb:
+                meta = usb[(vid, pid)][0] if usb[(vid, pid)] else {}
+                out.append({
+                    "key": key, "name": sig["name"], "kind": sig["kind"],
+                    "vid": vid, "pid": pid,
+                    "product": meta.get("product", ""),
+                    "serial": meta.get("serial", ""),
+                    "how": "usb-id",
+                })
+    return out
+
+
+class HardwareWatcher:
+    """
+    Snapshot-and-diff watcher for host-attached testing tools.
+
+    Usage:
+        w = HardwareWatcher()                 # records a baseline snapshot
+        d = w.identify(kinds={"can"})         # already-attached match?
+        d = w.wait_for(kinds={"can"}, ...)    # block until one appears / timeout
+    """
+
+    def __init__(self, logfn=None):
+        self._log = logfn or _hwlog
+        self.base = _hw_snapshot()
+
+    def rebase(self) -> None:
+        self.base = _hw_snapshot()
+
+    def identify(self, *, kinds=None, ids=None, tty_glob=None, probe=None,
+                 snap=None) -> Optional[dict]:
+        """Return a descriptor for a currently-attached matching tool, else None."""
+        snap = snap or _hw_snapshot()
+        # 1. explicit VID/PID list
+        if ids:
+            for (vid, pid) in ids:
+                if (vid.lower(), pid.lower()) in snap["usb"]:
+                    meta = snap["usb"][(vid.lower(), pid.lower())][0]
+                    return {"name": meta.get("product") or f"USB {vid}:{pid}",
+                            "kind": (kinds and next(iter(kinds))) or "device",
+                            "vid": vid, "pid": pid, "how": "usb-id",
+                            "product": meta.get("product", "")}
+        # 2. known-signature match (optionally filtered by kind)
+        matches = _match_usb_signatures(snap["usb"], kinds=kinds)
+        if matches:
+            return matches[0]
+        # 3. a device-presence probe (CLI that only succeeds with hardware attached)
+        if probe:
+            try:
+                if probe():
+                    return {"name": "device (probe-confirmed)", "kind":
+                            (kinds and next(iter(kinds))) or "device", "how": "probe"}
+            except Exception:
+                pass
+        # 4. a /dev node glob hint (e.g. a serial bridge)
+        if tty_glob:
+            hits = _dev_glob(tty_glob)
+            if hits:
+                return {"name": f"serial device {sorted(hits)[0]}", "kind":
+                        (kinds and next(iter(kinds))) or "device",
+                        "node": sorted(hits)[0], "how": "dev-node"}
+        return None
+
+    def new_tty(self, snap=None) -> set:
+        snap = snap or _hw_snapshot()
+        return snap["tty"] - self.base["tty"]
+
+    def new_net(self, snap=None) -> set:
+        snap = snap or _hw_snapshot()
+        return snap["net"] - self.base["net"]
+
+    def wait_for(self, *, kinds=None, ids=None, tty_glob=None, probe=None,
+                 timeout=180, poll=1.5, announce=None) -> Optional[dict]:
+        """
+        Poll until a matching tool appears (newly plugged OR already present),
+        then return its descriptor.  Returns None on timeout.  Non-blocking on
+        stdin — this is the 'listen for the plug-in' path, so no prompt is held
+        open while we wait.
+        """
+        if announce:
+            self._log(announce)
+        deadline = time.monotonic() + max(1, timeout)
+        while time.monotonic() < deadline:
+            snap = _hw_snapshot()
+            desc = self.identify(kinds=kinds, ids=ids, tty_glob=tty_glob,
+                                 probe=probe, snap=snap)
+            if desc:
+                return desc
+            time.sleep(poll)
+        return None
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+#  Integrated SERIAL detection  (RS-232 / RS-422 / RS-485)
+#  Hardened from pr0t31n/DB9-Tools serial_detect.py for in-process use.
+# ═══════════════════════════════════════════════════════════════════════════
+
+_DB9SD_RS232_BAUDRATES = [
+    50, 75, 110, 134, 150, 200, 300, 600, 1200, 1800,
+    2400, 4800, 9600, 14400, 19200, 28800, 38400, 57600,
+    76800, 115200, 230400, 460800, 500000, 921600, 1000000,
+    1152000, 1500000, 2000000, 2500000, 3000000,
+]
+_DB9SD_RS485_BAUDRATES = [
+    300, 600, 1200, 2400, 4800, 9600, 14400, 19200, 28800,
+    38400, 57600, 115200, 230400, 460800, 500000, 921600,
+    1000000, 1500000, 2000000, 2500000, 3000000,
+]
+_DB9SD_RS232_PRIORITY = [9600, 19200, 38400, 57600, 115200, 4800, 2400, 1200, 230400, 460800]
+_DB9SD_RS485_PRIORITY = [9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600, 4800, 2400]
+_DB9SD_ENGLISH_THRESHOLD = 0.35
+_DB9SD_MIN_BYTES = 64
+_DB9SD_MAX_BYTES = 1024
+_DB9SD_FIRST_BYTE_TIMEOUT = 5.0
+_DB9SD_IDLE_GAP = 0.15
+_DB9SD_MAX_PROBE_SECONDS = 30.0
+_DB9_STOP = threading.Event()
+
+_DB9SD_COMMON_WORDS = {
+    "the", "be", "to", "of", "and", "a", "in", "that", "have", "it", "for",
+    "not", "on", "with", "as", "you", "do", "at", "this", "but", "his", "by",
+    "from", "they", "we", "or", "an", "will", "my", "one", "all", "there",
+    "what", "so", "up", "out", "if", "about", "who", "get", "which", "go",
+    "when", "can", "like", "time", "no", "just", "know", "into", "your",
+    "good", "some", "could", "them", "see", "other", "than", "then", "now",
+    "only", "its", "over", "also", "back", "after", "use", "two", "how",
+    "our", "work", "first", "well", "way", "even", "new", "want", "because",
+    "any", "these", "give", "day", "most", "us", "data", "error", "status",
+    "ok", "ready", "start", "end", "stop", "read", "write", "send", "receive",
+    "update", "system", "network", "cpu", "ram", "disk", "memory", "load",
+    "uptime", "version", "firmware", "hardware", "software", "protocol",
+    "baudrate", "interface", "address", "gateway", "server", "port", "login",
+    "password", "user", "boot", "kernel", "init", "fail", "warning", "temp",
+}
+
+
+def _db9sd_ordered_baudrates(full_list: list, priority: list) -> list:
+    seen = set(priority)
+    return priority + [b for b in full_list if b not in seen]
+
+
+def _db9sd_score_english(data: bytes) -> float:
+    """Confidence (0..1) that *data* is English text (printable ratio + ETAOIN + word hits)."""
+    import string as _string
+    from collections import Counter as _Counter
+    if not data:
+        return 0.0
+    printable = set(bytes(_string.printable, "ascii"))
+    printable_ratio = sum(1 for b in data if b in printable) / len(data)
+    if printable_ratio < 0.70:
+        return 0.0
+    etaoin = {"e": 12.7, "t": 9.1, "a": 8.2, "o": 7.5, "i": 7.0, "n": 6.7,
+              "s": 6.3, "h": 6.1, "r": 6.0, "d": 4.3, "l": 4.0, "u": 2.8}
+    try:
+        text = data.decode("ascii", errors="ignore").lower()
+    except Exception:
+        return 0.0
+    letters = [c for c in text if c.isalpha()]
+    if not letters:
+        return 0.0
+    freq = _Counter(letters)
+    total = len(letters)
+    freq_score = 0.0
+    for ch, exp in etaoin.items():
+        act = (freq.get(ch, 0) / total) * 100
+        freq_score += max(0.0, 1.0 - abs(act - exp) / exp)
+    freq_score /= len(etaoin)
+    words = text.split()
+    word_score = (sum(1 for w in words if w.strip(_string.punctuation) in _DB9SD_COMMON_WORDS)
+                  / len(words)) if words else 0.0
+    return round((printable_ratio * 0.30) + (freq_score * 0.40) + (word_score * 0.30), 4)
+
+
+def _db9sd_try_read(port_path: str, baudrate: int) -> bytes:
+    """Open *port_path* at *baudrate* and collect bytes (data-driven, not fixed-timer)."""
+    try:
+        import serial as _serial
+    except Exception as e:
+        # Remediation (attempted once): pyserial is a requirement — install it.
+        _hwerr("serial/read", "pyserial not importable", e)
+        if _hw_ensure_module("serial", "pyserial", context="serial/read"):
+            import serial as _serial  # retry after install
+        else:
+            return b""
+    try:
+        ser = _serial.Serial(
+            port=port_path, baudrate=baudrate, bytesize=_serial.EIGHTBITS,
+            parity=_serial.PARITY_NONE, stopbits=_serial.STOPBITS_ONE,
+            timeout=0.05, xonxoff=False, rtscts=False, dsrdtr=False)
+    except Exception as exc:
+        # Permission-denied on the node is a common, fixable cause — note it.
+        hint = ""
+        if "permission" in str(exc).lower():
+            hint = " (permission denied — run as root or add the user to 'dialout')"
+        _hwwarn("serial/read", f"cannot open {port_path} @ {baudrate}{hint}", exc)
+        return b""
+    buf = b""
+    last_rx = None
+    start = time.monotonic()
+    try:
+        first_deadline = start + _DB9SD_FIRST_BYTE_TIMEOUT
+        while time.monotonic() < first_deadline:
+            if _DB9_STOP.is_set():
+                return b""
+            chunk = ser.read(1)
+            if chunk:
+                buf = chunk
+                last_rx = time.monotonic()
+                break
+        if not buf:
+            return b""
+        probe_deadline = start + _DB9SD_MAX_PROBE_SECONDS
+        while time.monotonic() < probe_deadline:
+            if _DB9_STOP.is_set():
+                break
+            waiting = ser.in_waiting
+            if waiting:
+                chunk = ser.read(min(waiting, _DB9SD_MAX_BYTES - len(buf)))
+                buf += chunk
+                last_rx = time.monotonic()
+                if len(buf) >= _DB9SD_MAX_BYTES:
+                    break
+            else:
+                if (last_rx is not None
+                        and (time.monotonic() - last_rx) >= _DB9SD_IDLE_GAP
+                        and len(buf) >= _DB9SD_MIN_BYTES):
+                    break
+                time.sleep(0.01)
+    except Exception as exc:
+        _hwlog(f"    [!] read error @ {baudrate}: {exc}", "WARNING")
+    finally:
+        try:
+            ser.close()
+        except Exception:
+            pass
+    return buf
+
+
+def _db9sd_scan_pass(port_path: str, protocol_label: str, baudrates: list,
+                     pass_num: int, attempt_counts: dict):
+    """Iterate *baudrates* once; return (score, baud, data, protocol) on English hit, else None."""
+    total = len(baudrates)
+    for idx, baud in enumerate(baudrates, 1):
+        if _DB9_STOP.is_set():
+            return None
+        attempt_counts[baud] = attempt_counts.get(baud, 0) + 1
+        data = _db9sd_try_read(port_path, baud)
+        if _DB9_STOP.is_set():
+            return None
+        if len(data) < _DB9SD_MIN_BYTES:
+            _hwlog(f"  [{idx}/{total}] {baud} bps: silent ({len(data)} B)")
+            continue
+        score = _db9sd_score_english(data)
+        preview = data[:48].decode("ascii", errors="replace").replace("\n", "|").replace("\r", "|")
+        _hwlog(f"  [{idx}/{total}] {baud} bps: {len(data)} B  score={score:.3f}  preview={preview!r}")
+        if score >= _DB9SD_ENGLISH_THRESHOLD:
+            proto = "RS-232" if "RS-232" in protocol_label else "RS-422 or RS-485"
+            _hwlog(f"  [+] English data confirmed at {baud} bps on {protocol_label}")
+            return (score, baud, data, proto)
+        time.sleep(0.02)
+    return None
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+#  Integrated CAN detection  (native SocketCAN + serial SLCAN)
+#  Hardened from pr0t31n/DB9-Tools can_detect.py for in-process use.
+#  Passive-safe: native interfaces are brought up LISTEN-ONLY for detection and
+#  capture so Gearbox never ACKs frames onto a live (e.g. medical/ICS) bus.
+# ═══════════════════════════════════════════════════════════════════════════
+
+_DBCAN_BITRATES = [500000, 250000, 125000, 1000000, 800000, 100000, 50000, 20000, 10000]
+_DBCAN_PROBE_S = 3
+_DBCAN_SLCAN_IFACES: set = set()
+_DBCAN_SLCAN_DEV: dict = {}
+_DBCAN_SLCAN_SPEED = {10000: '0', 20000: '1', 50000: '2', 100000: '3', 125000: '4',
+                      250000: '5', 500000: '6', 800000: '7', 1000000: '8'}
+
+
+def _dbcan_run(cmd, timeout=10, context="can"):
+    """Run a CAN helper command.  Every failure mode is LOGGED with context
+    (always written, even if the caller later recovers) and returns None."""
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except FileNotFoundError as e:
+        _hwerr(context, f"command not found: {cmd[0]} "
+                        f"(full: {' '.join(map(str, cmd))})", e)
+        return None
+    except subprocess.TimeoutExpired as e:
+        _hwerr(context, f"command timed out after {timeout}s: "
+                        f"{' '.join(map(str, cmd))}", e)
+        return None
+    except Exception as e:
+        _hwerr(context, f"command failed: {' '.join(map(str, cmd))}", e)
+        return None
+
+
+def _dbcan_native_interfaces() -> list:
+    """Return native SocketCAN interfaces (['can0', ...]) via 'ip link show type can'."""
+    found = []
+    r = _dbcan_run(["ip", "link", "show", "type", "can"], timeout=5)
+    if r and r.returncode == 0:
+        for line in r.stdout.splitlines():
+            if ":" not in line:
+                continue
+            parts = line.split(":", 2)
+            if len(parts) >= 2:
+                name = parts[1].strip().split("@")[0]
+                if name.startswith(("can", "vcan")) and name not in found:
+                    found.append(name)
+    return found
+
+
+def _dbcan_try_load_usb_drivers() -> None:
+    """If a known USB CAN adapter is attached but no canX exists, load its driver
+    (remediation: the adapter is present, so an obvious fix is to modprobe)."""
+    usb = _usb_inventory()
+    for key, driver in _CAN_USB_DRIVERS.items():
+        for (vid, pid) in HW_SIGNATURES.get(key, {}).get("ids", []):
+            if (vid, pid) in usb:
+                _hwlog(f"    [*] {HW_SIGNATURES[key]['name']} present but no canX "
+                       f"yet — loading driver '{driver}'")
+                _hw_modprobe(driver, context="can/driver")
+
+
+def _dbcan_find_slcan_serial() -> Optional[str]:
+    """Locate a serial node for a SLCAN adapter: /dev/can symlink, or a known CANable tty."""
+    if os.path.exists("/dev/can"):
+        return "/dev/can"
+    # CANable (slcan) presents as an STM32 CDC ACM port
+    usb = _usb_inventory()
+    for (vid, pid) in HW_SIGNATURES.get("canable_slcan", {}).get("ids", []):
+        if (vid, pid) in usb:
+            ttys = sorted(_dev_glob("/dev/ttyACM*"))
+            if ttys:
+                return ttys[0]
+    return None
+
+
+def _dbcan_bring_up_slcan(dev_path: str, speed_code: str = "6") -> Optional[str]:
+    """Start slcand on *dev_path* -> slcan0 and bring it up.  Returns iface name or None."""
+    _hwlog("    [*] loading slcan kernel modules (can, can_raw, slcan) …")
+    _hw_modprobe("can", "can_raw", "slcan", context="can/slcan")
+    # Remediation: slcand ships with can-utils — install it if missing.
+    _hw_ensure_cli("slcand", apt="can-utils", context="can/slcan")
+    _hwlog(f"    [*] starting slcand on {dev_path} -> slcan0 (-s{speed_code}) …")
+    r = _dbcan_run(["slcand", "-o", "-c", "-f", f"-s{speed_code}", dev_path, "slcan0"],
+                   context="can/slcan")
+    if r is None:
+        _hwerr("can/slcan", "slcand could not be executed (unavailable even after "
+                            "remediation) — serial SLCAN bring-up aborted")
+        return None
+    if r.returncode != 0:
+        _hwerr("can/slcan", f"slcand failed (rc={r.returncode}); "
+                            f"stderr: {(r.stderr or '').strip()} "
+                            f"stdout: {(r.stdout or '').strip()}")
+        return None
+    r = _dbcan_run(["ip", "link", "set", "up", "slcan0"], context="can/slcan")
+    if r is None or r.returncode != 0:
+        _hwerr("can/slcan", f"could not bring up slcan0"
+               + (f" (rc={r.returncode}; stderr: {(r.stderr or '').strip()})" if r else ""))
+        return None
+    _DBCAN_SLCAN_IFACES.add("slcan0")
+    _DBCAN_SLCAN_DEV["slcan0"] = dev_path
+    _hwlog("    [+] slcan0 up (slcand will be restarted per bitrate with the correct -sN code)")
+    return "slcan0"
+
+
+def _dbcan_find_interfaces() -> list:
+    """
+    Discover usable CAN interfaces, auto-bringing them up where possible:
+      1. native SocketCAN (canX) already present
+      2. a known USB CAN adapter -> load gs_usb/peak_usb, re-scan for canX
+      3. a serial SLCAN adapter (/dev/can or CANable) -> slcand -> slcan0
+    """
+    _hwlog("[*] discovering CAN interfaces (ip link show type can) …")
+    # Remediation: iproute2 provides 'ip' — install it if missing.
+    _hw_ensure_cli("ip", apt="iproute2", context="can/discover")
+    ifaces = _dbcan_native_interfaces()
+    if ifaces:
+        _hwlog(f"    [+] native CAN interface(s): {', '.join(ifaces)}")
+        return ifaces
+
+    _hwlog("    [*] none yet — checking for a USB CAN adapter to initialise …")
+    _dbcan_try_load_usb_drivers()
+    ifaces = _dbcan_native_interfaces()
+    if ifaces:
+        _hwlog(f"    [+] native CAN interface(s) after driver load: {', '.join(ifaces)}")
+        return ifaces
+
+    dev = _dbcan_find_slcan_serial()
+    if dev:
+        _hwlog(f"    [+] serial SLCAN adapter at {dev}")
+        iface = _dbcan_bring_up_slcan(dev)
+        if iface:
+            return [iface]
+    _hwerr("can/discover", "no CAN interface could be initialised — neither a "
+           "native SocketCAN device nor a serial SLCAN adapter (/dev/can or a "
+           "known CANable) was usable after driver-load and bring-up attempts")
+    return []
+
+
+def _dbcan_bring_down(iface: str) -> None:
+    _dbcan_run(["ip", "link", "set", iface, "down"], timeout=5)
+
+
+def _dbcan_slcan_set_bitrate(iface: str, bitrate: int) -> bool:
+    code = _DBCAN_SLCAN_SPEED.get(bitrate)
+    if code is None:
+        _hwwarn("can/slcan", f"no slcand speed code for {bitrate} bps — skipping")
+        return False
+    dev = _DBCAN_SLCAN_DEV.get(iface)
+    if not dev:
+        _hwerr("can/slcan", f"no serial device recorded for SLCAN iface {iface}")
+        return False
+    _dbcan_bring_down(iface)
+    _dbcan_run(["pkill", "-f", f"slcand.*{dev}"], timeout=5, context="can/slcan")
+    time.sleep(0.3)
+    r = _dbcan_run(["slcand", "-o", "-c", "-f", f"-s{code}", dev, iface],
+                   context="can/slcan")
+    if r is None or r.returncode != 0:
+        _hwerr("can/slcan", f"slcand restart at {bitrate} bps failed"
+               + (f" (rc={r.returncode}; {(r.stderr or '').strip()})" if r else ""))
+        return False
+    r = _dbcan_run(["ip", "link", "set", "up", iface], context="can/slcan")
+    if not (r and r.returncode == 0):
+        _hwerr("can/slcan", f"bring-up of {iface} at {bitrate} bps failed"
+               + (f" (rc={r.returncode}; {(r.stderr or '').strip()})" if r else ""))
+        return False
+    return True
+
+
+def _dbcan_bring_up(iface: str, bitrate: int, listen_only: bool = True) -> bool:
+    """Bring *iface* up at *bitrate*.  SLCAN via slcand; native via 'type can'.
+    Native interfaces default to LISTEN-ONLY (passive-safe — no ACKs on the bus).
+
+    Errors are always logged; obvious causes are remediated before giving up:
+      • 'listen-only' rejected        -> retry without listen-only
+      • 'Device or resource busy'     -> force down, retry
+      • 'not supported'/'Unknown dev' -> modprobe can/can_raw, retry
+    """
+    if iface in _DBCAN_SLCAN_IFACES:
+        return _dbcan_slcan_set_bitrate(iface, bitrate)
+
+    def _attempt(lo: bool):
+        _dbcan_bring_down(iface)
+        cmd = ["ip", "link", "set", iface, "up", "type", "can", "bitrate", str(bitrate)]
+        if lo:
+            cmd += ["listen-only", "on"]
+        return _dbcan_run(cmd, context="can/bringup")
+
+    r = _attempt(listen_only)
+    if r is not None and r.returncode == 0:
+        return True
+    err = (r.stderr or "").strip() if r is not None else ""
+    # Always write the failure before remediating.
+    _hwwarn("can/bringup", f"{iface}@{bitrate} bps bring-up failed"
+            + (f" (rc={r.returncode}; {err})" if r else " (no result)"))
+
+    low = err.lower()
+    # Remediation 1: listen-only unsupported on this controller.
+    if listen_only and ("listen" in low or "not supported" in low or "invalid argument" in low):
+        _hwwarn("can/bringup", "retrying without listen-only (controller rejected it)")
+        r = _attempt(False)
+        if r is not None and r.returncode == 0:
+            return True
+        err = (r.stderr or "").strip() if r is not None else ""
+        low = err.lower()
+    # Remediation 2: interface busy -> force down and retry once.
+    if "busy" in low:
+        _hwwarn("can/bringup", "interface busy — forcing down and retrying")
+        _dbcan_bring_down(iface)
+        time.sleep(0.3)
+        r = _attempt(listen_only)
+        if r is not None and r.returncode == 0:
+            return True
+        err = (r.stderr or "").strip() if r is not None else ""
+        low = err.lower()
+    # Remediation 3: core modules missing -> modprobe and retry once.
+    if "not supported" in low or "unknown device" in low or "no such device" in low:
+        _hwwarn("can/bringup", "loading can/can_raw modules and retrying")
+        _hw_modprobe("can", "can_raw", context="can/bringup")
+        r = _attempt(listen_only)
+        if r is not None and r.returncode == 0:
+            return True
+
+    _hwerr("can/bringup", f"{iface}@{bitrate} bps could not be brought up after "
+           f"remediation" + (f" (rc={r.returncode}; {(r.stderr or '').strip()})" if r else ""))
+    return False
+
+
+def _dbcan_candump(iface: str, duration_s: int = 3) -> list:
+    # Remediation: candump ships with can-utils — install it if missing.
+    if not shutil.which("candump"):
+        _hw_ensure_cli("candump", apt="can-utils", context="can/candump")
+    r = _dbcan_run(["candump", "-t", "a", "-T", str(duration_s * 1000), iface],
+                   timeout=duration_s + 3, context="can/candump")
+    if r is None:
+        return []
+    if r.returncode != 0 and (r.stderr or "").strip():
+        _hwwarn("can/candump", f"candump on {iface} rc={r.returncode}: "
+                               f"{(r.stderr or '').strip()[:200]}")
+    return [l for l in r.stdout.splitlines() if l.strip()]
+
+
+def _dbcan_detect_bitrate(iface: str, bitrates: list = None, probe_duration_s: int = _DBCAN_PROBE_S):
+    """Return (bitrate, sample_frames) when traffic is seen, else None."""
+    if bitrates is None:
+        bitrates = _DBCAN_BITRATES
+    if iface in _DBCAN_SLCAN_IFACES:
+        bitrates = [b for b in bitrates if b in _DBCAN_SLCAN_SPEED]
+    for bitrate in bitrates:
+        if not _dbcan_bring_up(iface, bitrate):
+            continue
+        frames = _dbcan_candump(iface, duration_s=probe_duration_s)
+        _dbcan_bring_down(iface)
+        if frames:
+            _hwlog(f"  [+] {bitrate} bps: {len(frames)} frame(s)")
+            return (bitrate, frames)
+        _hwlog(f"  [-] {bitrate} bps: silent")
+        time.sleep(0.2)
+    return None
+
+
+def _dbcan_capture(iface: str, bitrate: int, duration_s: int = 300, out_path: str = None) -> str:
+    if not _dbcan_bring_up(iface, bitrate):
+        _hwerr("can/capture", f"cannot capture — {iface} would not come up at "
+                              f"{bitrate} bps")
+        return ""
+    if not shutil.which("candump"):
+        _hw_ensure_cli("candump", apt="can-utils", context="can/capture")
+    r = _dbcan_run(["candump", "-t", "a", "-T", str(duration_s * 1000), iface],
+                   timeout=duration_s + 5, context="can/capture")
+    _dbcan_bring_down(iface)
+    text = r.stdout if r is not None else ""
+    if out_path and text:
+        try:
+            with open(out_path, "w", encoding="utf-8") as f:
+                f.write(text)
+        except Exception as e:
+            _hwerr("can/capture", f"could not write capture to {out_path}", e)
+    return text
+
+
+# ── Namespaces exposing the integrated detection to the modules ─────────────
+# (These replace the old external can_detect.py / serial_detect.py imports;
+#  the module call-sites keep using _CD_MOD.* / _SD_MOD.* unchanged.)
+import types as _types
+
+_CD_MOD = _types.SimpleNamespace(
+    find_can_interfaces=_dbcan_find_interfaces,
+    detect_bitrate=_dbcan_detect_bitrate,
+    capture=_dbcan_capture,
+    CAN_BITRATES=_DBCAN_BITRATES,
+)
+_SD_MOD = _types.SimpleNamespace(
+    ordered_baudrates=_db9sd_ordered_baudrates,
+    scan_pass=_db9sd_scan_pass,
+    score_english=_db9sd_score_english,
+    RS232_BAUDRATES=_DB9SD_RS232_BAUDRATES,
+    RS485_BAUDRATES=_DB9SD_RS485_BAUDRATES,
+    RS422_RS485_BAUDRATES=_DB9SD_RS485_BAUDRATES,
+    RS232_PRIORITY=_DB9SD_RS232_PRIORITY,
+    RS485_PRIORITY=_DB9SD_RS485_PRIORITY,
+    ENGLISH_THRESHOLD=_DB9SD_ENGLISH_THRESHOLD,
+)
+
+# CAN needs Linux + iproute2 at minimum (candump/slcand checked at run time, honestly).
+_CD_AVAILABLE = _IS_LINUX and bool(shutil.which("ip"))
+# Serial needs pyserial importable.
+try:
+    import importlib.util as _iu_check
+    _SD_AVAILABLE = _iu_check.find_spec("serial") is not None
+except Exception:
+    _SD_AVAILABLE = False
+# (Availability is reported by SerialDetect/CanAssess when they run — no
+#  import-time logging, so importing gearbox stays side-effect-free.)
 
 
 # ── DB9 serial helper functions ───────────────────────────────────────────────
@@ -17760,17 +18834,67 @@ _DB9_RS232_DEVS = ["rs232"]
 _DB9_RS485_DEVS = ["rs485"]
 
 
+def _db9_discover_serial_ports() -> list:
+    """Enumerate candidate serial ports, most-likely-USB first.
+
+    Prefers pyserial's port listing (carries VID/PID + description); falls back
+    to globbing the usual /dev nodes.  Used when the /dev/rs232 and /dev/rs485
+    udev aliases are not present so detection still works out of the gate.
+    """
+    ports: list = []
+    try:
+        from serial.tools import list_ports as _lp  # pyserial
+        for p in _lp.comports():
+            if p.device:
+                ports.append(p.device)
+    except Exception:
+        pass
+    if not ports:
+        import glob as _g
+        for pat in ("/dev/ttyUSB*", "/dev/ttyACM*", "/dev/tty.usb*",
+                    "/dev/tty.SLAB*", "/dev/cu.usb*"):
+            ports.extend(sorted(_g.glob(pat)))
+    # de-dup, preserve order
+    seen = set()
+    uniq = []
+    for p in ports:
+        if p not in seen:
+            seen.add(p)
+            uniq.append(p)
+    return uniq
+
+
 def _db9_find_serial_devs() -> tuple:
     """
-    Return (path_232, path_485) or (None, None) if either is absent.
-    Case-insensitive search in /dev.
+    Return (path_232, path_485).  Prefers explicit /dev/rs232 and /dev/rs485
+    udev aliases; when those are absent it auto-discovers attached serial ports
+    so a plain USB-serial / DB9 adapter works without custom udev rules:
+      • two+ ports -> first->RS-232, second->RS-422/RS-485
+      • one port   -> used for both protocol passes
+    Returns (None, None) only when no serial port can be found at all.
     """
     try:
         entries = {e.lower(): e for e in os.listdir("/dev")}
     except Exception:
-        return None, None
+        entries = {}
     p232 = os.path.join("/dev", entries["rs232"]) if "rs232" in entries else None
     p485 = os.path.join("/dev", entries["rs485"]) if "rs485" in entries else None
+    if p232 and p485:
+        return p232, p485
+
+    discovered = _db9_discover_serial_ports()
+    if not p232 and not p485:
+        if len(discovered) >= 2:
+            return discovered[0], discovered[1]
+        if len(discovered) == 1:
+            return discovered[0], discovered[0]
+        return None, None
+    # exactly one alias present — fill the other from discovery (or mirror it).
+    other = next((d for d in discovered if d not in (p232, p485)), None)
+    if not p232:
+        p232 = other or p485
+    if not p485:
+        p485 = other or p232
     return p232, p485
 
 
@@ -17968,46 +19092,51 @@ class SerialDetectModule(BaseModule):
         out_dir = self.ctx.instance_dir / "SerialDetect"
         out_dir.mkdir(parents=True, exist_ok=True)
 
+        global _SD_AVAILABLE
         if not _SD_AVAILABLE:
+            # Attempt the obvious fix (pip install pyserial) before giving up.
+            self.ctx.logger.warn(
+                "pyserial not available — attempting to install it before "
+                "skipping serial detection.", tool=self.name)
+            if _hw_ensure_module("serial", "pyserial", context="serial/init"):
+                _SD_AVAILABLE = True
+            else:
+                self._write_result(found=False)
+                self._mark_skipped(
+                    "serial detection unavailable (pyserial not installed and "
+                    "auto-install failed — see error log)")
+                return
+
+        # ── Step 3: detect-first serial-adapter acquisition + MANDATORY photo ─
+        # The DB9/serial adapter is a physical testing tool: watch for it to be
+        # plugged in (no blind 'Ready' click) and require a connection photo.
+        desc = self._acquire_hardware(
+            kind="DB9 serial adapter",
+            kinds={"serial"},
+            tty_glob="/dev/ttyUSB*",
+            probe=lambda: bool(_db9_discover_serial_ports()),
+            connect_hint=(
+                f"Connect the DB9 cable between the testing device and the "
+                f"DB9-1 port at [{self.ctx.instance_loc}] via the RS-232/RS-485 "
+                f"USB-serial adapter(s). Explicit /dev/rs232 + /dev/rs485 udev "
+                f"aliases are used when present; otherwise attached serial "
+                f"port(s) are auto-discovered."),
+            photo_subject=f"DB9 cable connected to [{self.ctx.instance_loc}]",
+            timeout=180)
+        if not desc:
             self._write_result(found=False)
-            self._mark_skipped(
-                "serial_detect unavailable (pyserial not installed)")
+            self._mark_skipped("No serial adapter connected (operator skipped)")
             return
 
-        # ── Step 3: cable connection prompt + device check (3 attempts) ──────
-        p232, p485 = None, None
-        _serial_photo_done = False
-        for attempt in range(3):
-            self._prompt(
-                f"Connect a DB9 cable between the testing device and the "
-                f"DB9-1 port at [{self.ctx.instance_loc}].\n"
-                f"Both /dev/rs232 and /dev/rs485 adapters must be attached.",
-                options=["Connected — ready to detect"],
-                prompt_type="choice")
-            p232, p485 = _db9_find_serial_devs()
-            if p232 and p485:
-                self.ctx.logger.info(
-                    f"Serial devices found: {p232}, {p485}", tool=self.name)
-                if not _serial_photo_done:
-                    self._prompt_connected_photo(
-                        f"DB9 cable connected to [{self.ctx.instance_loc}]")
-                    _serial_photo_done = True
-                break
-            missing = []
-            if not p232:
-                missing.append("/dev/rs232")
-            if not p485:
-                missing.append("/dev/rs485")
-            self.ctx.logger.warn(
-                f"Device(s) not found: {', '.join(missing)}. "
-                f"Attempt {attempt + 1}/3.", tool=self.name)
-        else:
+        p232, p485 = _db9_find_serial_devs()
+        if not (p232 and p485):
             self._write_result(found=False)
             self._mark_skipped(
-                "Serial devices /dev/rs232 and/or /dev/rs485 not detected "
-                "after 3 attempts")
-            self._mark_connected_photo_na("Serial devices not detected after 3 attempts")
+                "Serial port(s) not accessible after adapter detection")
             return
+        self.ctx.logger.info(
+            f"Serial ports in use: RS-232={p232}  RS-422/485={p485}",
+            tool=self.name)
 
         # ── Steps 3-4: scan baudrates (retry on user request) ────────────────
         rs232_bauds = _SD_MOD.ordered_baudrates(
@@ -18275,50 +19404,62 @@ class CanAssessModule(BaseModule):
             self._mark_connected_photo_na("Serial protocol detected — CAN skipped")
             return
 
+        global _CD_AVAILABLE
         if not _CD_AVAILABLE:
-            self._mark_skipped("can_detect unavailable")
-            self._mark_connected_photo_na("can_detect unavailable")
+            if not _IS_LINUX:
+                self._mark_skipped("CAN assessment unavailable (requires Linux "
+                                   "SocketCAN — not supported on this OS)")
+                self._mark_connected_photo_na("CAN requires Linux SocketCAN")
+                return
+            # On Linux the only likely gap is missing iproute2 — try to fix it.
+            self.ctx.logger.warn(
+                "iproute2 'ip' not found — attempting to install before skipping "
+                "CAN assessment.", tool=self.name)
+            if _hw_ensure_cli("ip", apt="iproute2", context="can/init"):
+                _CD_AVAILABLE = True
+            else:
+                self._mark_skipped("CAN assessment unavailable (iproute2 missing "
+                                   "and auto-install failed — see error log)")
+                self._mark_connected_photo_na("iproute2 unavailable")
+                return
+
+        # ── Step 10: detect-first CAN-adapter acquisition + MANDATORY photo ───
+        # Watch for the adapter to be plugged in (no blind 'Ready' click); the
+        # native-vs-SLCAN (can0 vs slcan0) decision and bring-up are automatic.
+        desc = self._acquire_hardware(
+            kind="CAN-to-USB adapter",
+            kinds={"can"},
+            probe=lambda: bool(_dbcan_native_interfaces()) or bool(_dbcan_find_slcan_serial()),
+            connect_hint=(
+                f"Connect a CAN-to-USB adapter to the DB9 port at "
+                f"[{self.ctx.instance_loc}]. Native SocketCAN (PEAK PCAN-USB, "
+                f"CANable/gs_usb) and serial SLCAN adapters are both supported "
+                f"and brought up automatically (can0 vs slcan0)."),
+            photo_subject=f"CAN-to-USB adapter connected to [{self.ctx.instance_loc}]",
+            timeout=180)
+        if not desc:
+            self._mark_skipped("No CAN adapter connected (operator skipped)")
             return
 
-        # ── Step 10: locate CAN interface (3 attempts) ───────────────────────
-        iface = None
-        _can_photo_done = False
-        for attempt in range(3):
-            self._prompt(
-                f"Connect a CAN-to-USB adapter to the DB9 port at "
-                f"[{self.ctx.instance_loc}].\n"
-                f"Supported adapters:\n"
-                f"  • SocketCAN (e.g. PEAK PCAN-USB): kernel module loads automatically\n"
-                f"    or manually: sudo modprobe peak_usb\n"
-                f"  • Serial SLCAN adapter: ensure it appears as /dev/can\n"
-                f"    (slcand and can-utils must be installed)",
-                options=["Adapter connected — ready to detect CAN"],
-                prompt_type="choice")
-            interfaces = _CD_MOD.find_can_interfaces()
-            if interfaces:
-                iface = interfaces[0]
-                self.ctx.logger.info(
-                    f"CAN interface found: {iface}", tool=self.name)
-                if not _can_photo_done:
-                    self._prompt_connected_photo(
-                        f"CAN-to-USB adapter connected to [{self.ctx.instance_loc}]")
-                    _can_photo_done = True
-                break
-            self.ctx.logger.warn(
-                f"No CAN interface found.  Attempt {attempt + 1}/3.",
-                tool=self.name)
-        else:
-            # All serial and CAN tests failed — port is dead
+        self.ctx.logger.info(
+            "Initialising CAN interface (native SocketCAN or SLCAN) …",
+            tool=self.name)
+        interfaces = _CD_MOD.find_can_interfaces()
+        iface = interfaces[0] if interfaces else None
+        if not iface:
+            # Adapter present but no usable CAN interface could be brought up —
+            # combined with a prior serial miss this means the port is dead.
             dead_file = out_dir / f"{self.ctx.file_prefix}_port_dead.txt"
             dead_file.write_text(
-                f"DB9 port [{self.ctx.instance_loc}]: no active serial or "
-                f"CAN protocol detected after full test suite.\n")
+                f"DB9 port [{self.ctx.instance_loc}]: CAN adapter present but no "
+                f"usable CAN interface could be initialised, and no serial "
+                f"protocol was detected.\n")
             self._observe(
                 title=f"DB9 Port: No Active Protocol Detected — "
                       f"{self.ctx.instance_key}",
                 description=(
-                    f"Neither serial (RS-232/RS-422/RS-485) nor CAN bus "
-                    f"traffic was found on DB9 port [{self.ctx.instance_loc}].  "
+                    f"Neither serial (RS-232/RS-422/RS-485) nor a usable CAN "
+                    f"interface was found on DB9 port [{self.ctx.instance_loc}].  "
                     f"The port may be unpopulated, used for a proprietary "
                     f"protocol, or currently inactive."
                 ),
@@ -18326,9 +19467,9 @@ class CanAssessModule(BaseModule):
                 output_file=str(dead_file),
                 risk="Informational",
             )
-            self._mark_complete("DB9 port dead — no active protocol")
-            self._mark_connected_photo_na("No CAN interface detected after 3 attempts")
+            self._mark_complete("DB9 port dead — no usable CAN interface")
             return
+        self.ctx.logger.info(f"CAN interface ready: {iface}", tool=self.name)
 
         # ── Run CAN bitrate detection ─────────────────────────────────────────
         self.ctx.logger.info(

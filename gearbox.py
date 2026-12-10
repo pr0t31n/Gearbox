@@ -20730,6 +20730,25 @@ def _gb_resolve_timeout(tool_key: str, default: int = 3600) -> int:
         return default
 
 
+def _jtag_chain_detected(out: str) -> bool:
+    """True when openocd scan_chain output shows a tap (Cortex core / IDCODE)."""
+    return bool(re.search(r"Cortex-[MAR]|IDCODE", out or "", re.IGNORECASE))
+
+
+def _jtag_debug_access_open(out: str) -> bool:
+    """True when openocd dap/target output shows the debug access port grants
+    unauthenticated memory/core access (MEM-AP / ROM table / halted core) with no
+    access-denied or readout-protection / sticky-error signal. Pure/testable."""
+    o = out or ""
+    denied = re.search(
+        r"access denied|STICKY ERROR|could not halt|unable to halt|"
+        r"DPACC[^\n]*error|target not examined|examination failed|"
+        r"read[- ]?out protection|RDP|device is locked", o, re.IGNORECASE)
+    granted = re.search(
+        r"MEM-AP|ROM ?table|ROMTABLE|AP\s*#?\d|target halted|halted due to", o, re.IGNORECASE)
+    return bool(granted) and not bool(denied)
+
+
 class JtagDetectModule(BaseModule):
     name        = "JtagDetect"
     description = "Probe for JTAG/SWD chain via openocd"
@@ -20777,6 +20796,7 @@ class JtagDetectModule(BaseModule):
                                   "interface/buspirate.cfg",
                                   "interface/ftdi/olimex-arm-usb-tiny-h.cfg"]
             timeout = _gb_resolve_timeout("openocd", 3 * 3600)
+            working_iface = None
             for iface in interface_scripts:
                 out_file = out_dir / f"openocd_chain_{Path(iface).stem}.txt"
                 cmd = [openocd, "-f", iface, "-c", "init;scan_chain;exit"]
@@ -20785,8 +20805,8 @@ class JtagDetectModule(BaseModule):
                     out_file.write_text(
                         f"$ {' '.join(cmd)}\n\n── stdout ──\n{res.stdout}\n\n── stderr ──\n{res.stderr}\n",
                         encoding="utf-8")
-                    # Detection markers in openocd output
-                    if re.search(r"Cortex-[MAR]|IDCODE", res.stdout, re.IGNORECASE):
+                    if _jtag_chain_detected(res.stdout):
+                        working_iface = iface
                         self.ctx.findings.create(
                             ctx=self.ctx,
                             title=f"Debug Port Reachable: JTAG/SWD chain detected via {iface}",
@@ -20807,6 +20827,65 @@ class JtagDetectModule(BaseModule):
                 except Exception as exc:
                     out_file.write_text(f"$ {' '.join(cmd)}\n[ERROR: {exc}]\n",
                                           encoding="utf-8")
+
+            if working_iface:
+                # ── Debug-access-level check: does the port enforce debug auth? ──
+                # The key JTAG security question — a reachable chain that ALSO
+                # grants memory/core access (no readout protection / lifecycle
+                # lock) means full firmware extraction + secure-boot bypass.
+                dap_file = out_dir / f"openocd_dapinfo_{Path(working_iface).stem}.txt"
+                dcmd = [openocd, "-f", working_iface, "-c",
+                        "init; dap info 0; targets; halt; exit"]
+                dblob = ""
+                try:
+                    dres = _sp.run(dcmd, capture_output=True, text=True, timeout=120)
+                    dblob = (dres.stdout or "") + "\n" + (dres.stderr or "")
+                    dap_file.write_text(f"$ {' '.join(dcmd)}\n\n{dblob}\n", encoding="utf-8")
+                except Exception as exc:
+                    dap_file.write_text(f"$ {' '.join(dcmd)}\n[ERROR: {exc}]\n", encoding="utf-8")
+                self._observe(
+                    title=f"JTAG/SWD Debug-Access Probe — {self.ctx.instance_key}",
+                    description=("openocd dap-info/halt probe to determine whether the debug "
+                                 "access port enforces authentication / readout protection."),
+                    tool="openocd", output_file=str(dap_file),
+                    output_text=dblob[:1500], risk="Informational")
+                if _jtag_debug_access_open(dblob):
+                    self.ctx.findings.create(
+                        ctx=self.ctx,
+                        title=f"JTAG/SWD Debug Port Grants Unauthenticated Memory/Core Access — {self.ctx.instance_key}",
+                        description=("The debug access port enumerated a MEM-AP / ROM table and/or "
+                                      "halted the CPU core with no debug authentication or lifecycle "
+                                      "lock. Full firmware can be read out and memory written, "
+                                      "enabling secure-boot bypass and key extraction. Enforce the "
+                                      "SoC's debug-authentication / readout protection (e.g. STM32 "
+                                      "RDP level 2, lifecycle SECURED, or a debug-disable e-fuse)."),
+                        tool="openocd", raw_output=dblob[:4000],
+                        source_type="primary", force_risk="Critical",
+                        force_classification="Validated",
+                        ip="", port=str(self.ctx.instance_loc), output_file=str(dap_file))
+                else:
+                    self._observe(
+                        title=f"JTAG/SWD Debug Authentication Appears Enforced — {self.ctx.instance_key}",
+                        description=("The debug port was reachable but memory/core access was not "
+                                     "granted — readout protection / lifecycle lock likely enforced."),
+                        tool="openocd", output_file=str(dap_file), risk="Informational")
+            else:
+                # No chain on standard pinouts — the header pinout may be unknown.
+                note = out_dir / "jtag_pinout_unknown.txt"
+                note.write_text("No JTAG/SWD chain on standard interface pinouts "
+                                "(ST-Link/J-Link/Bus Pirate/Olimex).\n")
+                self.ctx.findings.create(
+                    ctx=self.ctx,
+                    title=f"JTAG/SWD Chain Not Detected on Standard Pinouts — Pinout Discovery Needed — {self.ctx.instance_key}",
+                    description=("No tap was found using standard adapter pinouts. If an "
+                                  "undocumented debug header or test-pads are present, the pin "
+                                  "assignment (TCK/TMS/TDI/TDO/nTRST) must be discovered first "
+                                  "with a pin-discovery tool (JTAGulator, or jtagenum flashed to a "
+                                  "microcontroller) before openocd can enumerate the chain. Treat "
+                                  "exposed unlabelled headers/pads as a candidate debug interface."),
+                    tool="openocd", raw_output="no chain on standard pinouts",
+                    source_type="primary", force_risk="Informational",
+                    ip="", port=str(self.ctx.instance_loc), output_file=str(note))
             self._mark_complete("JTAG/SWD probe complete")
         except Exception as e:
             self._mark_error(str(e))

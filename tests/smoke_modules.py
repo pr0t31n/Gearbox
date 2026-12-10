@@ -237,6 +237,19 @@ def cycle2_bt_inquiry():
     check("bt inquiry: n/a name blanked", r[1]["name"] == "")
     check("bt inquiry: header skipped", all(x["mac"] != "" for x in r))
 
+def cycle3_jtag():
+    print("\n== Cycle 3: JTAG chain + debug-access parsers ==")
+    chain = "Info : SWD DPIDR 0x2ba01477\nInfo : target device: Cortex-M4 found\n"
+    check("jtag: chain detected (Cortex-M4)", gbx._jtag_chain_detected(chain) is True)
+    check("jtag: no chain on empty", gbx._jtag_chain_detected("Error: no device found") is False)
+    open_dap = ("Info : AP #0 (IDR 0x24770011)\nAP #0: MEM-AP\n"
+                "ROM table: ...\nInfo : cortex_m: target halted due to debug-request\n")
+    check("jtag: debug access OPEN (MEM-AP + halted)", gbx._jtag_debug_access_open(open_dap) is True)
+    locked = ("Info : SWD DPIDR 0x2ba01477\nError: JTAG-DP STICKY ERROR\n"
+              "Warn : read-out protection is enabled, access denied\n")
+    check("jtag: debug access LOCKED (RDP/sticky)", gbx._jtag_debug_access_open(locked) is False)
+    check("jtag: debug access empty -> False", gbx._jtag_debug_access_open("") is False)
+
 if __name__ == "__main__":
     cycle0_predicates()
     cycle0_fhir_live()
@@ -244,6 +257,7 @@ if __name__ == "__main__":
     cycle0_dicom_mock()
     cycle1_can_enum()
     cycle2_bt_inquiry()
+    cycle3_jtag()
     print(f"\n==== SMOKE RESULT: {len(PASS)} passed, {len(FAIL)} failed ====")
     if FAIL:
         print("FAILURES:", FAIL); sys.exit(1)

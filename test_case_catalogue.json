@@ -2898,6 +2898,43 @@
           "result": ""
         }
       ]
+    },
+    {
+      "name": "JTAG / SWD Debug Interface",
+      "test_cases": [
+        {
+          "title": "JTAG/SWD Debug-Access-Level & Readout-Protection Check",
+          "testing_tools": [
+            "JtagDetectModule",
+            "openocd"
+          ],
+          "finding_mapping": [
+            "GB-JTAG-ACCESS-001"
+          ],
+          "methodology": [
+            "After a chain is detected, probe the debug access port (openocd `dap info` / `targets` / `halt`).",
+            "Determine whether the port grants memory/core access (MEM-AP + ROM table enumerated, CPU core halts) or enforces authentication / readout protection (access denied, sticky error, RDP).",
+            "Record the dap-info evidence; raise a Critical finding only when memory/core access is actually granted (no debug auth)."
+          ],
+          "result": ""
+        },
+        {
+          "title": "JTAG/SWD Pinout Discovery for Unknown Debug Headers",
+          "testing_tools": [
+            "JtagDetectModule",
+            "openocd",
+            "JTAGulator",
+            "jtagenum"
+          ],
+          "finding_mapping": [],
+          "methodology": [
+            "When no chain is found on standard adapter pinouts, treat unlabelled headers/test-pads as candidate debug interfaces.",
+            "Discover the TCK/TMS/TDI/TDO/nTRST assignment with a pin-discovery tool (JTAGulator, or jtagenum on a microcontroller) before re-running openocd enumeration.",
+            "Record the pinout-unknown state so the operator can escalate to pin discovery."
+          ],
+          "result": ""
+        }
+      ]
     }
   ]
 }

@@ -11263,12 +11263,34 @@ class UsbEthernetAdapterModule(BaseModule):
     def run(self) -> None:
         self._mark_running()
         try:
+            # Baseline NIC set, then mandatory photo (operator may connect now),
+            # then diff + enx* heuristic to AUTO-DETECT the interface the adapter
+            # created — so the Ethernet pipeline need not ask (spec item 5).
+            before = _net_inventory()
             self._prompt_connected_photo(
                 f"USB-to-Ethernet adapter connected to [{self.ctx.instance_loc}]")
+            after = _net_inventory()
+            new_ifaces = sorted(after - before)
+            # Prefer a freshly-appeared NIC; else fall back to a USB-NIC name
+            # (enx<MAC> / usb*), which is almost always a USB-Ethernet adapter.
+            cand = [i for i in new_ifaces if i.startswith(("enx", "eth", "usb", "en"))] \
+                or new_ifaces \
+                or sorted(i for i in after if i.startswith(("enx", "usb")))
+            if cand:
+                nic = cand[0]
+                self.ctx.config["test_interface"] = nic
+                console.hw_status("detected", "USB-Ethernet NIC",
+                                  f"Detected interface {nic}", module=self.name)
+                self.ctx.logger.info(
+                    f"Auto-detected USB-Ethernet NIC '{nic}' — using it for the "
+                    f"assessment (no interface prompt needed).", tool=self.name)
+            else:
+                self.ctx.logger.warn(
+                    "Could not auto-detect a new USB-Ethernet interface — the "
+                    "Ethernet pipeline will prompt for it.", tool=self.name)
             # Run the full Ethernet assessment pipeline through the adapter.
             # Photo is already complete (first USB module), so it is skipped
-            # automatically by _run_sequential; EthernetIface prompts the user
-            # to identify which interface the adapter created (e.g. eth1, enx...).
+            # automatically by _run_sequential.
             orchestrator = InstanceOrchestrator(self.ctx, threading.Semaphore(1))
             orchestrator._run_ethernet_modules([], _MODULE_REGISTRY)
             self._mark_complete("UsbEthernetAdapter assessment complete")
@@ -12516,16 +12538,26 @@ class ZigbeeSniffModule(BaseModule):
         self._mark_running()
         try:
             import shutil as _shu, subprocess as _sp
-            answer = self._prompt(
-                f"Connect a Zigbee sniffer dongle. Supported: CC2531 / Sonoff ZBDongle-E "
-                f"(sniffer firmware → whsniff), CatSniffer (Zigbee firmware), RZUSBSTICK / "
-                f"AVR Raven or ApiMote (KillerBee). Flash the board's sniffer firmware with "
-                f"Quiver first. Testing port: [{self.ctx.instance_loc}]. Press Enter to begin.",
-                options=["Ready"], prompt_type="choice")
-            self._prompt_connected_photo(
-                f"Zigbee sniffer dongle connected for [{self.ctx.instance_loc}]")
             out_dir = self.ctx.instance_dir / "Sniff"
             out_dir.mkdir(parents=True, exist_ok=True)
+            # Detect-first: identify the Zigbee dongle by USB VID/PID (CC2531 /
+            # Sonoff ZBDongle-E), watch for plug-in, mandatory photo.
+            desc = self._acquire_hardware(
+                kind="Zigbee sniffer dongle",
+                kinds={"zigbee"},
+                probe=lambda: bool(_shu.which("whsniff") or _shu.which("zbdump")
+                                   or _shu.which("zbstumbler")),
+                connect_hint=(
+                    "Connect a Zigbee sniffer dongle — CC2531 / Sonoff ZBDongle-E "
+                    "(whsniff), CatSniffer, or RZUSBSTICK / Raven / ApiMote "
+                    "(KillerBee). Flash sniffer firmware via Quiver first. Testing "
+                    f"port: [{self.ctx.instance_loc}]."),
+                photo_subject=(f"Zigbee sniffer dongle connected for "
+                               f"[{self.ctx.instance_loc}]"),
+                timeout=180)
+            if not desc:
+                self._mark_skipped("No Zigbee sniffer connected (operator skipped)")
+                return
 
             # Capture tooling, in priority order:
             #   killerbee (zbstumbler/zbdump) — ApiMote / RZUSBSTICK / Raven
@@ -19753,22 +19785,83 @@ class RFIDSniffModule(BaseModule):
     name        = "RFIDSniff"
     description = "Capture RFID/NFC card data using Proxmark or similar"
 
+    def _rfid_mfc_keycheck(self, out_dir: Path) -> None:
+        """Staged MIFARE Classic key assessment (public prior-art: Proxmark
+        Iceman `hf mf chk` -> `hf mf autopwn`).  Non-destructive default-key
+        check first; on a hit, emit a finding and offer the intrusive full
+        key-recovery + dump behind an explicit, gated operator confirmation."""
+        chk_file = out_dir / f"{self.ctx.file_prefix}_hf_mf_chk.txt"
+        run_tool(["pm3", "-c", "hf mf chk --1k"], self.ctx,
+                 tool_name="proxmark3", output_file=chk_file, timeout=150)
+        txt = chk_file.read_text(errors="replace") if chk_file.exists() else ""
+        # A recovered/known key line (12 hex) that is not an explicit "no key".
+        found_key = bool(re.search(r"\b[0-9A-Fa-f]{12}\b", txt)) and \
+            "no keys found" not in txt.lower()
+        if not found_key:
+            self.ctx.logger.info(
+                "MIFARE Classic default-key check found no usable default keys.",
+                tool=self.name)
+            return
+        self.ctx.findings.create(
+            ctx=self.ctx,
+            title="MIFARE Classic — Default/Weak Key(s) Accepted (Card Cloneable)",
+            description=(
+                f"A MIFARE Classic card read at [{self.ctx.instance_loc}] accepted "
+                f"a well-known default/weak sector key (recovered via Proxmark "
+                f"'hf mf chk'). MIFARE Classic's Crypto-1 cipher is broken, and a "
+                f"default-keyed card can be fully dumped and cloned by anyone with "
+                f"a cheap reader — defeating access control that relies on it."),
+            tool="proxmark3", source_type="primary", force_risk="High",
+            raw_output=txt[:1500], output_file=str(chk_file),
+            remediation=(
+                "Migrate off MIFARE Classic to an AES-based credential (MIFARE "
+                "DESFire EV2/EV3 or SEOS); if Classic must remain, diversify all "
+                "sector keys per card and never ship factory/default keys."))
+        # Intrusive full recovery is gated — it derives/dumps every sector key.
+        ans = self._prompt(
+            "MIFARE Classic default key(s) found. Run full key recovery + dump "
+            "('hf mf autopwn')? This is INTRUSIVE (nested/hardnested/darkside key "
+            "derivation + full card dump) and should only run on an authorized "
+            "test card.",
+            options=["Yes — run autopwn (authorized test card)",
+                     "No — stop at the non-destructive key check"],
+            prompt_type="choice", skippable=True)
+        if not (ans or "").lower().startswith("yes") and not (ans or "").strip() == "1":
+            self.ctx.logger.info("autopwn declined — stopping at key check.",
+                                 tool=self.name)
+            return
+        dump_file = out_dir / f"{self.ctx.file_prefix}_hf_mf_autopwn.txt"
+        run_tool(["pm3", "-c", "hf mf autopwn"], self.ctx,
+                 tool_name="proxmark3", output_file=dump_file, timeout=600)
+        if dump_file.exists() and dump_file.stat().st_size > 0:
+            self._observe(
+                title=f"MIFARE Classic Full Key Recovery + Dump — {self.ctx.instance_key}",
+                description=("Proxmark 'hf mf autopwn' recovered all sector keys and "
+                             "dumped the card — confirming full cloneability."),
+                tool="proxmark3", output_file=str(dump_file),
+                output_text=dump_file.read_text(errors="replace")[:1500],
+                risk="High")
+
     def run(self) -> None:
         self._mark_running()
         try:
             out_dir = self.ctx.instance_dir / "RFIDSniff"
             out_dir.mkdir(parents=True, exist_ok=True)
-            answer = self._prompt(
-                f"Connect an RFID/NFC reader near port [{self.ctx.instance_loc}] — "
-                f"Proxmark3 (pm3) or Chameleon Ultra. Place the test card in range. "
-                f"Press Enter to begin.",
-                options=["Ready", "Skip"], prompt_type="choice", skippable=True)
-            if "skip" in answer.lower() or answer == "2":
-                self._mark_skipped("Skipped by user")
-                self._mark_connected_photo_na("RFID test skipped")
+            # Detect-first: watch for a Proxmark3 / Chameleon Ultra to be
+            # connected (no blind 'Ready' click); mandatory connected photo.
+            desc = self._acquire_hardware(
+                kind="RFID/NFC reader",
+                kinds={"rfid"},
+                probe=lambda: tool_available("pm3") or bool(_rfid_chameleon_cli()),
+                connect_hint=(
+                    f"Connect an RFID/NFC reader near port [{self.ctx.instance_loc}] "
+                    f"— Proxmark3 (pm3) or Chameleon Ultra — and place the test card "
+                    f"in range."),
+                photo_subject=(f"RFID reader positioned at [{self.ctx.instance_loc}]"),
+                timeout=180)
+            if not desc:
+                self._mark_skipped("No RFID reader connected (operator skipped)")
                 return
-            self._prompt_connected_photo(
-                f"RFID reader (Proxmark3 / Chameleon Ultra) positioned at [{self.ctx.instance_loc}]")
 
             out_file = out_dir / f"{self.ctx.file_prefix}_rfid_sniff.txt"
             if tool_available("pm3"):
@@ -19776,6 +19869,7 @@ class RFIDSniffModule(BaseModule):
                     ["pm3", "--script", "hf_search"],
                     self.ctx, tool_name="proxmark3",
                     output_file=out_file, timeout=60)
+                content = ""
                 if out_file.exists() and out_file.stat().st_size > 0:
                     content = out_file.read_text(errors="replace")
                     self._observe(
@@ -19786,6 +19880,9 @@ class RFIDSniffModule(BaseModule):
                         output_text=content[:1500],
                         risk="Informational",
                     )
+                # Staged MIFARE Classic key assessment (non-destructive first).
+                if re.search(r"mifare\s*classic|\bMFC\b|\bS50\b|\bS70\b", content, re.I):
+                    self._rfid_mfc_keycheck(out_dir)
             elif _rfid_chameleon_cli():
                 # Chameleon Ultra fallback. Its CLI (RfidResearchGroup/ChameleonUltra
                 # chameleon_cli) mirrors Proxmark HF/LF search verbs; command names may
@@ -19906,21 +20003,33 @@ class JtagDetectModule(BaseModule):
         self._mark_running()
         try:
             import shutil as _shu, subprocess as _sp
-            self._prompt("Connect a JTAG/SWD probe — ST-Link V2, J-Link, Bus Pirate 5, "
-                          "or Olimex — to the target's debug pads. "
-                          + f"Testing port: [{self.ctx.instance_loc}]. Press Enter to begin.",
-                          options=["Ready"], prompt_type="choice")
-            self._prompt_connected_photo(f"JTAG/SWD probe connected at [{self.ctx.instance_loc}]")
             out_dir = self.ctx.instance_dir / "JtagDetect"
             out_dir.mkdir(parents=True, exist_ok=True)
+            # Detect-first: identify the debug probe by USB VID/PID (ST-Link /
+            # J-Link / FT2232 / Bus Pirate), watch for plug-in, mandatory photo.
+            desc = self._acquire_hardware(
+                kind="JTAG/SWD probe",
+                kinds={"jtag"},
+                connect_hint=("Connect a JTAG/SWD probe — ST-Link V2, J-Link, "
+                              "FT2232 (Tigard), Bus Pirate, or Olimex — to the "
+                              f"target's debug pads at [{self.ctx.instance_loc}]."),
+                photo_subject=f"JTAG/SWD probe connected at [{self.ctx.instance_loc}]",
+                timeout=180)
+            if not desc:
+                self._mark_skipped("No JTAG/SWD probe connected (operator skipped)")
+                return
+            # Remediation: install openocd if missing before giving up.
             openocd = _shu.which("openocd")
+            if not openocd and _hw_ensure_cli("openocd", apt="openocd", context="jtag"):
+                openocd = _shu.which("openocd")
             if not openocd:
                 self.ctx.findings.create(
                     ctx=self.ctx,
                     title="JTAG/SWD testing SKIPPED — openocd not installed",
                     description=("Gearbox attempted to probe for a JTAG/SWD chain "
-                                  "but openocd is not on PATH. JTAG/SWD was NOT tested. "
-                                  "Install openocd (apt install openocd) and re-run."),
+                                  "but openocd is not on PATH and auto-install failed. "
+                                  "JTAG/SWD was NOT tested. Install openocd "
+                                  "(apt install openocd) and re-run."),
                     tool="openocd", raw_output="no openocd binary",
                     source_type="primary", force_risk="Informational",
                     ip="", port=str(self.ctx.instance_loc))
@@ -19975,23 +20084,35 @@ class SpiFlashDumpModule(BaseModule):
         self._mark_running()
         try:
             import shutil as _shu, subprocess as _sp
-            self._prompt("Connect a flashrom-supported programmer to the SPI flash — "
-                          "CH341A, Bus Pirate 5, or FT2232 — using a SOP8/SOP16 SOIC "
-                          "test clip for an in-circuit read (no desolder). "
-                          + f"Testing port: [{self.ctx.instance_loc}]. Press Enter to begin.",
-                          options=["Ready"], prompt_type="choice")
-            self._prompt_connected_photo(
-                f"SPI programmer + SOIC clip connected at [{self.ctx.instance_loc}]")
             out_dir = self.ctx.instance_dir / "SpiFlashDump"
             out_dir.mkdir(parents=True, exist_ok=True)
+            # Detect-first: identify the SPI programmer by USB VID/PID (CH341A /
+            # FT2232 / Bus Pirate), watch for plug-in, mandatory photo.
+            desc = self._acquire_hardware(
+                kind="SPI flash programmer",
+                kinds={"spi", "jtag"},
+                connect_hint=("Connect a flashrom-supported programmer to the SPI "
+                              "flash — CH341A, Bus Pirate, or FT2232 (Tigard) — using "
+                              "a SOP8/SOP16 SOIC test clip for an in-circuit read "
+                              f"(no desolder) at [{self.ctx.instance_loc}]."),
+                photo_subject=(f"SPI programmer + SOIC clip connected at "
+                               f"[{self.ctx.instance_loc}]"),
+                timeout=180)
+            if not desc:
+                self._mark_skipped("No SPI programmer connected (operator skipped)")
+                return
+            # Remediation: install flashrom if missing before giving up.
             flashrom = _shu.which("flashrom")
+            if not flashrom and _hw_ensure_cli("flashrom", apt="flashrom", context="spi"):
+                flashrom = _shu.which("flashrom")
             if not flashrom:
                 self.ctx.findings.create(
                     ctx=self.ctx,
                     title="SPI flash dump SKIPPED — flashrom not installed",
                     description=("Gearbox attempted to dump the SPI flash but flashrom is "
-                                  "not on PATH. SPI flash extraction was NOT performed. "
-                                  "Install flashrom (apt install flashrom) and re-run."),
+                                  "not on PATH and auto-install failed. SPI flash extraction "
+                                  "was NOT performed. Install flashrom (apt install flashrom) "
+                                  "and re-run."),
                     tool="flashrom", raw_output="no flashrom binary",
                     source_type="primary", force_risk="Informational",
                     ip="", port=str(self.ctx.instance_loc))

@@ -11096,6 +11096,12 @@ class UsbPowerModule(BaseModule):
                 prompt_type="text", skippable=True)
             out_file = out_dir / f"{self.ctx.file_prefix}_usb_power.txt"
             out_file.write_text(f"Voltage/Current readings: {answer}\n")
+            if answer and answer.strip().lower() not in ("skip", ""):
+                self._observe(
+                    title=f"USB Power Characteristics Recorded — {self.ctx.instance_key}",
+                    description=(f"Operator-recorded USB power readings at "
+                                 f"[{self.ctx.instance_loc}]: {answer}"),
+                    tool="manual", output_file=str(out_file), risk="Informational")
             self._mark_complete("UsbPower recorded")
         except Exception as e:
             self._mark_error(str(e))
@@ -11127,7 +11133,7 @@ class KeyboardModule(BaseModule):
                     tool="manual", raw_output=answer,
                     source_type="primary", force_risk="Medium",
                     ip="",
-                    output_file="",
+                    output_file=str(out_file),
                 )
             self._mark_complete(f"Keyboard: {answer}")
         except Exception as e:
@@ -11176,8 +11182,8 @@ class KeyCombosModule(BaseModule):
             detail = self._prompt(
                 f"Which combinations produced a result at [{self.ctx.instance_loc}]?",
                 prompt_type="text")
-            (out_dir / f"{self.ctx.file_prefix}_keycombos.txt").write_text(
-                f"Effective combos: {detail}\n")
+            kc_file = out_dir / f"{self.ctx.file_prefix}_keycombos.txt"
+            kc_file.write_text(f"Effective combos: {detail}\n")
             if detail and detail.lower() not in ("skip", "none", ""):
                 self.ctx.findings.create(
                     ctx=self.ctx,
@@ -11186,7 +11192,7 @@ class KeyCombosModule(BaseModule):
                     tool="manual", raw_output=detail,
                     source_type="primary", force_risk="Medium",
                     ip="",
-                    output_file="",
+                    output_file=str(kc_file),
                 )
             self._mark_complete(f"KeyCombos tested: {detail}")
         except Exception as e:
@@ -11209,8 +11215,22 @@ class MouseModule(BaseModule):
                 prompt_type="choice", skippable=True)
             out_dir = self.ctx.instance_dir / "Mouse"
             out_dir.mkdir(parents=True, exist_ok=True)
-            (out_dir / f"{self.ctx.file_prefix}_mouse.txt").write_text(
-                f"Result: {answer}\n")
+            out_file = out_dir / f"{self.ctx.file_prefix}_mouse.txt"
+            out_file.write_text(f"Result: {answer}\n")
+            if "yes" in answer.lower() or answer == "1":
+                self.ctx.findings.create(
+                    ctx=self.ctx,
+                    title=f"USB HID Mouse Accepted — {self.ctx.instance_key}",
+                    description=(f"The device at [{self.ctx.instance_loc}] accepted a USB "
+                                 f"HID mouse and processed its input. An unauthenticated USB "
+                                 f"HID device is an input-injection surface — combined with "
+                                 f"on-screen UI it can drive privileged actions (cf. the HID "
+                                 f"keyboard finding). Restrict USB HID enumeration via device "
+                                 f"allow-listing, USB port lockdown, or disabling unused ports."),
+                    tool="manual", raw_output=answer,
+                    source_type="primary", force_risk="Medium",
+                    ip="", output_file=str(out_file),
+                )
             self._mark_complete(f"Mouse: {answer}")
         except Exception as e:
             self._mark_error(str(e))
@@ -12694,6 +12714,41 @@ class ZigbeeSniffModule(BaseModule):
                     except Exception:
                         pass
                 used.append("whsniff")
+            # Reference the captured evidence in the report (it was being written
+            # to disk but never surfaced), and flag a discoverable ZigBee network
+            # if zbstumbler enumerated one.
+            ev_files = [p for p in out_dir.glob(f"{self.ctx.file_prefix}_*")
+                        if p.is_file() and p.stat().st_size > 0]
+            pcaps = [p for p in ev_files if p.suffix == ".pcap" and p.stat().st_size > 24]
+            primary = ""
+            if pcaps:
+                primary = str(max(pcaps, key=lambda p: p.stat().st_size))
+            elif ev_files:
+                primary = str(max(ev_files, key=lambda p: p.stat().st_size))
+            stumble = out_dir / f"{self.ctx.file_prefix}_zbstumbler.txt"
+            if stumble.exists():
+                st = stumble.read_text(errors="ignore")
+                if (re.search(r"pan\s*id|channel\s*\d+|network", st, re.IGNORECASE)
+                        and "no networks" not in st.lower()):
+                    self.ctx.findings.create(
+                        ctx=self.ctx,
+                        title=f"ZigBee Network Discoverable — {self.ctx.instance_key}",
+                        description=("zbstumbler enumerated a ZigBee network (PAN ID / "
+                                      "channel visible). A discoverable ZigBee network allows "
+                                      "traffic analysis and, if the network key is weak or "
+                                      "recoverable, injection/replay. Verify link-layer "
+                                      "encryption, a non-default network key, and key rotation."),
+                        tool="killerbee", raw_output=st[:2000],
+                        source_type="primary", force_risk="Low",
+                        ip="", port=str(self.ctx.instance_loc),
+                        output_file=str(stumble))
+            if primary:
+                self._observe(
+                    title=f"ZigBee Traffic Captured — {self.ctx.instance_key}",
+                    description=(f"Passive ZigBee capture at [{self.ctx.instance_loc}] via "
+                                 f"{','.join(used)}. Capture evidence retained for offline "
+                                 f"analysis (Wireshark / KillerBee)."),
+                    tool="zigbee-sniff", output_file=primary, risk="Informational")
             self._mark_complete(f"ZigBee sniff via {','.join(used) or 'no capture'}")
         except Exception as e:
             self._mark_error(str(e))
@@ -20184,7 +20239,8 @@ class JtagDetectModule(BaseModule):
                                           "coating."),
                             tool="openocd", raw_output=res.stdout[:4000],
                             source_type="primary", force_risk="High",
-                            ip="", port=str(self.ctx.instance_loc))
+                            ip="", port=str(self.ctx.instance_loc),
+                            output_file=str(out_file))
                         break
                 except _sp.TimeoutExpired:
                     out_file.write_text(f"$ {' '.join(cmd)}\n[TIMEOUT after 180s]\n",

@@ -435,6 +435,39 @@ def cycle10_openvas_parse():
     check("openvas: malformed XML -> []", gbx._openvas_parse_results("<not") == [])
     check("openvas: empty -> []", gbx._openvas_parse_results("") == [])
 
+def cycle11_identification():
+    print("\n== Cycle 11: interface identification parsers ==")
+    # --- _jtag_parse_scan_chain ---
+    sc = (
+        "    TapName             Enabled  IdCode     Expected   IrLen\n"
+        " 0 stm32f4x.cpu           Y     0x4ba00477 0x4ba00477     4\n"
+        " 1 stm32f4x.bs            Y     0x06413041 0x06413041     5\n"
+        "Info : JTAG tap: stm32f4x.cpu tap/device found: 0x4ba00477\n")
+    j = gbx._jtag_parse_scan_chain(sc)
+    check("jtag: 2 taps decoded", j["tap_count"] == 2)
+    check("jtag: ARM manufacturer decoded", any(t["manufacturer"] == "ARM Ltd" for t in j["taps"]))
+    check("jtag: STMicro manufacturer decoded", any(t["manufacturer"] == "STMicroelectronics" for t in j["taps"]))
+    check("jtag: cpu tap name captured", any(t["name"] == "stm32f4x.cpu" for t in j["taps"]))
+    check("jtag: version nibble parsed", gbx._jtag_decode_idcode(0x4ba00477)["version"] == 0x4)
+    check("jtag: invalid LSB=0 rejected", gbx._jtag_parse_scan_chain("0x4ba00476")["tap_count"] == 0)
+    check("jtag: all-ones rejected", gbx._jtag_parse_scan_chain("0xffffffff")["tap_count"] == 0)
+    check("jtag: empty -> 0 taps", gbx._jtag_parse_scan_chain("")["tap_count"] == 0)
+    # --- _usb_classify ---
+    u1 = gbx._usb_classify("Bus 001 Device 004: ID 0403:6001 Future Technology Devices FT232",
+                           ["/dev/ttyUSB0"])
+    check("usb: FTDI bridge -> serial", u1["serial"] is True)
+    check("usb: tty node in evidence", "ttyUSB0" in u1["serial_evidence"])
+    u2 = gbx._usb_classify("Bus 001 Device 005: ID abcd:1234 Acme Mass Storage", [])
+    check("usb: mass storage role", "USB Mass Storage" in u2["roles"])
+    check("usb: mass storage not serial", u2["serial"] is False)
+    u3 = gbx._usb_classify("", [])
+    check("usb: empty -> no roles", u3["roles"] == [])
+    # --- _rj45_link_state ---
+    check("rj45: carrier=1 -> ethernet", gbx._rj45_link_state("1\n", "", "") == "ethernet-link-up")
+    check("rj45: ethtool link yes -> ethernet", gbx._rj45_link_state("", "Link detected: yes", "") == "ethernet-link-up")
+    check("rj45: carrier=0 -> no-carrier", gbx._rj45_link_state("0\n", "", "down") == "no-carrier")
+    check("rj45: unknown when silent", gbx._rj45_link_state("", "", "") == "unknown")
+
 if __name__ == "__main__":
     cycle0_predicates()
     cycle0_fhir_live()
@@ -450,6 +483,7 @@ if __name__ == "__main__":
     cycle8_sdc()
     cycle9_os_enum()
     cycle10_openvas_parse()
+    cycle11_identification()
     print(f"\n==== SMOKE RESULT: {len(PASS)} passed, {len(FAIL)} failed ====")
     if FAIL:
         print("FAILURES:", FAIL); sys.exit(1)

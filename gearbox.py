@@ -509,12 +509,12 @@ REQUIRED_TOOLS: list[dict] = [
 # Interface → Module mapping
 # ---------------------------------------------------------------------------
 INTERFACE_MODULES: dict[str, list[str]] = {
-    "Ethernet":     ["Photo", "EthernetIface", "Ethtool", "ConfigDiscovery",
+    "Ethernet":     ["Photo", "EthernetIface", "Ethtool", "Rj45MediaCheck", "ConfigDiscovery",
                      "TrafficCollector", "DhcpServer", "NmapLive", "NacAssess", "Nessus", "OpenVAS", "Responder",
                      "NmapPort", "BannerGrab", "Web", "Nuclei", "SSL", "SSH", "FTP", "SMB", "NFS",
                      "Dicom", "Hl7Mllp", "Fhir", "PoctTcp", "Sdc11073",
                      "EthernetCleanup"],
-    "USB":          ["Photo", "UsbPower", "Keyboard", "KeyCombos", "Mouse", "BashBunny",
+    "USB":          ["Photo", "UsbIdentify", "UsbPower", "Keyboard", "KeyCombos", "Mouse", "BashBunny",
                      "UsbMassStorage", "UsbEthernetAdapter", "UsbMitm"],
     "Ethernet_tap": ["Photo", "Tcpdump_running", "Tcpdump_boot", "Tcpdump_shutdown"],
     "HDMI":         ["Photo", "PortType", "Input", "Output", "EDID", "HdmiDDC", "HdmiHDCP", "HdmiCEC"],
@@ -525,7 +525,7 @@ INTERFACE_MODULES: dict[str, list[str]] = {
     "Aux":          ["Photo", "Input", "Output"],
     "Zigbee":       ["Photo", "Sniff", "Flood"],
     "Bluetooth":    ["Photo", "Bluetooth"],
-    "DB9":          ["Photo", "SerialDetect", "AstmPoct", "CanAssess"],
+    "DB9":          ["Photo", "Db9Identify", "SerialDetect", "AstmPoct", "CanAssess"],
     "WiFi":         ["Photo", "WiFi"],
     "SubGHz":       ["Photo", "SubGHz"],
     "UWB":          ["Photo", "UWB"],
@@ -533,9 +533,9 @@ INTERFACE_MODULES: dict[str, list[str]] = {
     "ZWave":        ["Photo", "ZWave"],
     "LoRa":         ["Photo", "LoRa"],
     "RFID":         ["Photo", "RFIDSniff", "RFIDReplay", "RFIDDeepRead"],
-    "JTAG":         ["Photo", "JtagDetect"],
-    "UART":         ["Photo", "SerialConsoleLogin"],
-    "Storage":      ["Photo", "SpiFlashDump", "FirmwareAnalysis"],
+    "JTAG":         ["Photo", "JtagConnectorId", "JtagPinDiscovery", "JtagProtocolId", "JtagDetect"],
+    "UART":         ["Photo", "UartPinId", "SerialConsoleLogin"],
+    "Storage":      ["Photo", "FlashChipId", "SpiFlashDump", "FirmwareAnalysis"],
     "HMI":          ["Photo", "HmiKioskBreakout", "HmiHiddenMenu", "HmiLockBypass",
                      "HmiTouchInjection", "HmiTapjacking"],
     "OS":           ["Photo", "OsConsoleAccess", "OsAuthBypass", "OsLocalEnum",
@@ -4963,6 +4963,102 @@ class BaseModule:
                 output_text=notes[:1500], risk="Informational")
 
         return {"outcome": outcome, "notes": notes, "evidence": ev}
+
+    def _operator_identify(self, *, walkthrough: str, subject: str,
+                           choices: Optional[list] = None,
+                           notes_prompt: str = "",
+                           references: Optional[list] = None,
+                           allow_file: bool = False,
+                           evidence_suffix: str = "identification.txt",
+                           tool: str = "manual") -> dict:
+        """Walk the operator through a hands-on IDENTIFICATION / characterisation
+        step — *what is this interface?* (connector family, voltage domain,
+        pin assignment, protocol/version). Unlike _operator_guided this is not a
+        pass/fail vuln test: it records a determination, not a verdict.
+
+        We present concrete identification steps + references, optionally offer a
+        pick-list of known types (plus 'Other' / 'Could not determine'), then
+        REQUIRE a free-text determination (re-prompted until non-empty, TTY and
+        Gauntlet alike) and optionally accept a tool-log / scope-capture upload.
+        The result is persisted as evidence and emitted as an Informational
+        observation so the identification leaves an auditable record. Security
+        findings (e.g. an exposed, unlocked port) remain the job of the
+        assessment module that follows.
+
+        Returns {"category": str, "notes": str, "evidence": Path, "upload": str}.
+        """
+        guide_text = walkthrough.rstrip()
+        if references:
+            guide_text += "\n\nReferences:\n" + "\n".join(
+                f"  • {r}" for r in references)
+        for _ln in guide_text.splitlines():
+            self.ctx.logger.info(_ln, tool=tool)
+
+        out_dir = self.ctx.instance_dir / self.name
+        out_dir.mkdir(parents=True, exist_ok=True)
+        ev = out_dir / f"{self.ctx.file_prefix}_{evidence_suffix}"
+
+        # 1) Optional category pick-list — required choice when offered.
+        category = ""
+        if choices:
+            opts = list(choices) + ["Other / not listed", "Could not determine"]
+            q_cat = (guide_text + "\n\n" + "=" * 60 +
+                     f"\nIdentify the {subject} — select the closest match:")
+            for _ in range(12):
+                category = (self._prompt(q_cat, options=opts,
+                                         prompt_type="choice", skippable=False)
+                            or "").strip()
+                if category in opts:
+                    break
+            if category not in opts:
+                category = "Could not determine"
+
+        # 2) Mandatory free-text determination — loop until non-empty.
+        np = notes_prompt or (
+            f"REQUIRED — record your {subject} determination verbatim "
+            "(measurements, part markings, pitch/pin-count, resolved pin "
+            "assignment, protocol/version, and HOW you determined it). "
+            "Recorded as evidence:")
+        notes = ""
+        for _ in range(12):
+            notes = (self._prompt(np, prompt_type="text",
+                                  skippable=False) or "").strip()
+            if notes:
+                break
+        if not notes:
+            notes = "(no operator determination recorded)"
+
+        # 3) Optional supporting upload (tool log / scope capture / markings).
+        upload = ""
+        if allow_file:
+            up = (self._prompt(
+                "OPTIONAL — upload a tool log, scope/logic capture, or a photo "
+                "of the part markings (choose a file, or leave blank to skip):",
+                prompt_type="file", skippable=True) or "").strip()
+            if up and os.path.exists(up):
+                upload = up
+
+        stamp = datetime.now().isoformat(timespec="seconds")
+        ev.write_text(
+            f"{subject} identification\n{'=' * (len(subject) + 15)}\n"
+            f"Instance: {self.ctx.subdevice_key}/{self.ctx.interface}/"
+            f"{self.ctx.instance_key}\nRecorded: {stamp}\n\n"
+            f"--- Walkthrough presented ---\n{guide_text}\n\n"
+            f"--- Category ---\n{category or '(free-text only)'}\n\n"
+            f"--- Operator determination ---\n{notes}\n"
+            + (f"\n--- Uploaded evidence ---\n{upload}\n" if upload else ""),
+            encoding="utf-8")
+
+        label = category or (notes.splitlines()[0][:60] if notes else subject)
+        self._observe(
+            title=f"{self.name}: {subject} identified — {label}",
+            description=(f"Operator identification of {subject}. "
+                         f"Category: {category or '(free-text)'}. "
+                         f"Determination:\n{notes}"),
+            tool=tool, output_file=str(ev),
+            output_text=notes[:1500], risk="Informational")
+        return {"category": category, "notes": notes,
+                "evidence": ev, "upload": upload}
 
     def _record_curl(self, cmd: list, purpose: str,
                      response_code: int, output_file: str) -> None:
@@ -21471,6 +21567,127 @@ def _jtag_debug_access_open(out: str) -> bool:
     return bool(granted) and not bool(denied)
 
 
+# JEDEC JEP106 manufacturer codes as packed into a JTAG IDCODE (bits 1..11).
+_JTAG_JEDEC = {
+    0x23B: "ARM Ltd",
+    0x020: "STMicroelectronics",
+    0x015: "NXP (Philips)",
+    0x01F: "Microchip/Atmel",
+    0x049: "Xilinx",
+    0x06E: "Altera/Intel",
+    0x097: "Texas Instruments",
+    0x0E5: "Espressif",
+}
+
+
+def _jtag_decode_idcode(idcode: int) -> dict:
+    """Decode a 32-bit IEEE 1149.1 IDCODE into manufacturer / part / version."""
+    man  = (idcode >> 1)  & 0x7FF
+    part = (idcode >> 12) & 0xFFFF
+    ver  = (idcode >> 28) & 0xF
+    return {
+        "idcode":          f"0x{idcode:08x}",
+        "valid":           bool(idcode & 1),      # IEEE 1149.1: LSB must be 1
+        "manufacturer_id": f"0x{man:03x}",
+        "manufacturer":    _JTAG_JEDEC.get(man, "unknown"),
+        "part":            f"0x{part:04x}",
+        "version":         ver,
+    }
+
+
+def _jtag_parse_scan_chain(text: str) -> dict:
+    """Pure, testable parser for openocd `scan_chain` / tap-found output.
+
+    Extracts every 32-bit IDCODE (hex with LSB=1, excluding all-ones/zeros),
+    decodes JEDEC manufacturer / part / version, and reports the chain length —
+    turning the raw dump into an actual device identification (doc stages 05/06).
+    Tap names are picked up from dotted openocd names (e.g. `stm32f4x.cpu`) or a
+    `tap: NAME` token when present. Safe on empty/garbage input.
+    """
+    if not text:
+        return {"tap_count": 0, "taps": [], "manufacturers": []}
+    taps, seen = [], set()
+    for m in re.finditer(r'0x([0-9a-fA-F]{8})', text):
+        val = int(m.group(1), 16)
+        if val in (0, 0xFFFFFFFF) or not (val & 1) or val in seen:
+            continue
+        seen.add(val)
+        line = text[text.rfind("\n", 0, m.start()) + 1: m.start()]
+        name = ""
+        nm = re.search(r'([A-Za-z][\w\-]*\.[\w\-.]+)', line)   # dotted tap name
+        if nm:
+            name = nm.group(1)
+        else:
+            tn = re.search(r'tap:\s*([\w.\-]+)', line)
+            if tn:
+                name = tn.group(1)
+        d = _jtag_decode_idcode(val)
+        d["idx"] = len(taps)
+        d["name"] = name
+        taps.append(d)
+    return {
+        "tap_count":     len(taps),
+        "taps":          taps,
+        "manufacturers": sorted({t["manufacturer"] for t in taps
+                                 if t["manufacturer"] != "unknown"}),
+    }
+
+
+def _usb_classify(lsusb_text: str, tty_devs=None) -> dict:
+    """Pure classifier for a device's USB enumeration.
+
+    Given `lsusb` / `lsusb -v` text plus the serial tty nodes that appeared,
+    report which functions the USB port exposes — crucially whether it presents
+    a SERIAL / COM port (CDC-ACM or an FTDI/CP210x/CH340/PL2303 UART bridge),
+    which is a common hidden console on medical/embedded gear. Returns
+    {"roles": [...], "serial": bool, "serial_evidence": str}.
+    """
+    t = (lsusb_text or "").lower()
+    ttys = [d for d in (tty_devs or []) if d]
+    roles, serial_ev = [], ""
+    def add(r):
+        if r not in roles:
+            roles.append(r)
+    bridges = ("ftdi", "future technology", "cp210", "silicon labs", "ch340",
+               "ch341", "qinheng", "pl2303", "prolific", "cdc acm", "cdc-acm",
+               "abstract control", "communications", "serial")
+    if any(d.lower().startswith(("/dev/ttyacm", "/dev/ttyusb")) for d in ttys):
+        add("USB-Serial (COM port)")
+        serial_ev = "tty node(s): " + ", ".join(ttys)
+    if any(b in t for b in bridges):
+        add("USB-Serial (COM port)")
+        if not serial_ev:
+            serial_ev = "CDC / UART-bridge descriptor in lsusb"
+    if "mass storage" in t:
+        add("USB Mass Storage")
+    if "human interface device" in t or "keyboard" in t or "mouse" in t:
+        add("HID (keyboard/mouse)")
+    if "dfu" in t or "device firmware" in t:
+        add("DFU (firmware update)")
+    if "rndis" in t or "cdc ethernet" in t or " ecm" in t:
+        add("USB Ethernet (RNDIS/ECM)")
+    if "hub" in t:
+        add("USB Hub")
+    return {"roles": roles,
+            "serial": "USB-Serial (COM port)" in roles,
+            "serial_evidence": serial_ev}
+
+
+def _rj45_link_state(carrier_text: str = "", ethtool_text: str = "",
+                     operstate_text: str = "") -> str:
+    """Pure: classify RJ45 media from /sys carrier, operstate and ethtool text.
+    Returns 'ethernet-link-up', 'no-carrier', or 'unknown'. An RJ45 jack with no
+    Ethernet carrier may instead be an async serial console (rollover)."""
+    c  = (carrier_text or "").strip()
+    et = (ethtool_text or "").lower()
+    op = (operstate_text or "").strip().lower()
+    if c == "1" or "link detected: yes" in et or op == "up":
+        return "ethernet-link-up"
+    if c == "0" or "link detected: no" in et or op == "down":
+        return "no-carrier"
+    return "unknown"
+
+
 class JtagDetectModule(BaseModule):
     name        = "JtagDetect"
     description = "Probe for JTAG/SWD chain via openocd"
@@ -21542,6 +21759,28 @@ class JtagDetectModule(BaseModule):
                             source_type="primary", force_risk="High",
                             ip="", port=str(self.ctx.instance_loc),
                             output_file=str(out_file))
+                        # Decode IDCODE(s) → silicon identity + chain topology.
+                        chain = _jtag_parse_scan_chain(res.stdout)
+                        if chain["tap_count"]:
+                            lines = [f"TAPs on chain: {chain['tap_count']}"]
+                            for tp in chain["taps"]:
+                                lines.append(
+                                    f"  [{tp['idx']}] {tp['name'] or 'tap'}: "
+                                    f"IDCODE {tp['idcode']} — mfr {tp['manufacturer']} "
+                                    f"({tp['manufacturer_id']}), part {tp['part']}, "
+                                    f"rev {tp['version']}")
+                            decoded = "\n".join(lines)
+                            dec_file = out_dir / f"jtag_idcode_decode_{Path(iface).stem}.txt"
+                            dec_file.write_text(decoded + "\n", encoding="utf-8")
+                            mfrs = ", ".join(chain["manufacturers"]) or "unknown"
+                            self._observe(
+                                title=(f"JTAG/SWD Chain Identified — {chain['tap_count']} "
+                                       f"TAP(s), {mfrs} — {self.ctx.instance_key}"),
+                                description=("Decoded the scan-chain IDCODE(s) to silicon "
+                                             "identity (manufacturer / part / version) and "
+                                             "chain length:\n" + decoded),
+                                tool="openocd", output_file=str(dec_file),
+                                output_text=decoded[:1500], risk="Informational")
                         break
                 except _sp.TimeoutExpired:
                     out_file.write_text(f"$ {' '.join(cmd)}\n[TIMEOUT after 180s]\n",
@@ -22837,6 +23076,373 @@ class BiosDebugRecoveryModule(BaseModule):
 # Module Registry  (name → class)
 # ---------------------------------------------------------------------------
 
+# ===========================================================================
+# Interface IDENTIFICATION modules (operator-guided + semi-automated).
+# These answer "what is this interface?" before the assessment modules run.
+# ===========================================================================
+
+class JtagConnectorIdModule(BaseModule):
+    name        = "JtagConnectorId"
+    description = "Identify the JTAG/SWD connector family, pitch and voltage domain"
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            self._operator_identify(
+                subject="JTAG/SWD connector & voltage",
+                choices=[
+                    "ARM 20-pin JTAG (2x10, 2.54mm)",
+                    "ARM Cortex Debug 10-pin (2x5, 1.27mm)",
+                    "ARM Cortex Debug+ETM 20-pin (1.27mm, trace)",
+                    "MIPS EJTAG 14-pin (2x7, 2.54mm)",
+                    "Tag-Connect TC2050 / TC2030 (no header)",
+                    "Xilinx / Altera FPGA header",
+                    "cJTAG 2-wire (IEEE 1149.7)",
+                    "Bare SWD/JTAG test-pads (no header)",
+                ],
+                walkthrough=(
+                    "Identify the physical debug header BEFORE attaching a probe.\n"
+                    "  1. Under magnification + raking light, photograph the header/pads; "
+                    "read silkscreen (JTAG/SWD/DBG/TP#) and locate the pin-1 mark.\n"
+                    "  2. Count rows x columns and measure the PITCH (2.54mm / 1.27mm / "
+                    "Tag-Connect) — pitch + pin-count usually names the family.\n"
+                    "  3. With the board UNPOWERED, map GND pins by continuity to the ground plane.\n"
+                    "  4. Power the board and meter each pin to GND: the steady rail that tracks the "
+                    "MCU supply is VTref — record the LOGIC LEVEL (1.8 / 3.3 / 5 V). Set the probe's "
+                    "reference to this measured value before any active step.\n"
+                    "  5. Trace short runs from the header to the nearest IC (feeds silicon ID)."),
+                references=[
+                    "ARM Cortex Debug Connector (10/20-pin 1.27mm) pinout",
+                    "JTAG-DISC-01 / JTAG-DISC-02 (jtag-discovery-test-cases.html)"],
+                allow_file=True)
+            self._mark_complete("JTAG connector/voltage identification recorded")
+        except Exception as e:
+            self._mark_error(str(e))
+
+
+class JtagPinDiscoveryModule(BaseModule):
+    name        = "JtagPinDiscovery"
+    description = "Walk the operator through TCK/TMS/TDI/TDO (or SWD) pin discovery"
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            self._operator_identify(
+                subject="JTAG/SWD pin assignment",
+                choices=[
+                    "JTAG 4-wire resolved (TCK/TMS/TDI/TDO)",
+                    "JTAG with nTRST/RTCK also resolved",
+                    "SWD 2-wire resolved (SWCLK/SWDIO)",
+                    "No response on any pin permutation",
+                ],
+                walkthrough=(
+                    "Resolve signal roles on unlabelled headers/pads — do NOT guess a pinout.\n"
+                    "  1. Confirm GND + VTref first (JtagConnectorId). Wire candidate pins to a "
+                    "pin-discovery tool set to the MEASURED target voltage.\n"
+                    "  2. JTAGulator (hardware brute-force) or jtagenum (flashed to an MCU):\n"
+                    "       • Run the IDCODE scan first — fastest, finds TCK/TMS/TDO via a valid IDCODE.\n"
+                    "       • Then the BYPASS scan — resolves TDI and confirms the chain shifts.\n"
+                    "       • If JTAG is silent, run the SWD scan to find the SWCLK/SWDIO pair.\n"
+                    "  3. Record the resolved pin->signal map; only then re-run openocd (JtagDetect)."),
+                references=[
+                    "JTAGulator / jtagenum usage",
+                    "JTAG-DISC-03 (jtag-discovery-test-cases.html)"],
+                allow_file=True)
+            self._mark_complete("JTAG pin-discovery result recorded")
+        except Exception as e:
+            self._mark_error(str(e))
+
+
+class JtagProtocolIdModule(BaseModule):
+    name        = "JtagProtocolId"
+    description = "Determine the debug standard/version (JTAG/cJTAG/SWD/SWJ-DP) and silicon identity"
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            self._operator_identify(
+                subject="debug protocol / standard & version",
+                choices=[
+                    "IEEE 1149.1 JTAG (4/5-wire)",
+                    "IEEE 1149.7 cJTAG (2-wire)",
+                    "ARM SWD (2-wire, ADIv5/v6)",
+                    "ARM SWJ-DP (selectable SWD/JTAG)",
+                    "JTAG + trace present (SWO / TRACEDATA)",
+                ],
+                walkthrough=(
+                    "Name the standard and version, not just 'it's JTAG'.\n"
+                    "  1. From wire count + discovered signals: 4-5 wire (TCK/TMS/TDI/TDO) => 1149.1; "
+                    "a 2-wire port answering an IDCODE scan => 1149.7 cJTAG; a 2-wire SWCLK/SWDIO "
+                    "answering a DPIDR read => ARM SWD.\n"
+                    "  2. On ARM parts, test SWJ-DP: try JTAG, then the SWD/JTAG switch + a DPIDR read; "
+                    "answering both = selectable SWJ-DP.\n"
+                    "  3. Note trace pins (SWO, TRACECLK/TRACEDATA[0:3]) => ADIv5-class + ETM trace.\n"
+                    "  4. Cross-reference the decoded IDCODE/DPIDR (JtagDetect) to the part, and pull "
+                    "its BSDL file to confirm the authoritative pinout + silicon revision."),
+                references=[
+                    "IEEE 1149.1/.7, ARM ADIv5/ADIv6 (SWD/SWJ-DP)",
+                    "JTAG-DISC-04 / 05 / 07 (jtag-discovery-test-cases.html)"])
+            self._mark_complete("Debug protocol/version identification recorded")
+        except Exception as e:
+            self._mark_error(str(e))
+
+
+class UartPinIdModule(BaseModule):
+    name        = "UartPinId"
+    description = "Identify UART TX/RX/GND pads, voltage level and baud rate before console login"
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            self._operator_identify(
+                subject="UART pinout, voltage & baud",
+                choices=[
+                    "3.3V TTL UART",
+                    "1.8V TTL UART",
+                    "5V TTL UART",
+                    "RS-232 level (inverted, +/-)",
+                    "Pads found but baud not established",
+                ],
+                walkthrough=(
+                    "Identify an unlabelled serial header before connecting an adapter.\n"
+                    "  1. Look for a 3-4 pad group near the SoC (often labelled TX/RX/GND or UART/DBG).\n"
+                    "  2. With the board UNPOWERED, find GND by continuity to the ground plane.\n"
+                    "  3. Power on: TX idles HIGH at the logic rail — meter it to set the LEVEL "
+                    "(1.8 / 3.3 / 5 V TTL, or inverted +/- = RS-232). NEVER wire a 3.3V adapter to a "
+                    "5V or RS-232 line.\n"
+                    "  4. TX bursts on boot; RX is quiet. Confirm with a scope/logic analyser.\n"
+                    "  5. Find the BAUD: narrowest bit width on the scope, a logic-analyser auto-baud, "
+                    "or a baud sweep (9600/19200/38400/57600/115200) until the banner is legible."),
+                references=[
+                    "Bus Pirate / logic-analyser UART discovery",
+                    "Common embedded baud rates: 115200, 57600, 9600 8N1"],
+                allow_file=True)
+            self._mark_complete("UART pinout/level/baud identification recorded")
+        except Exception as e:
+            self._mark_error(str(e))
+
+
+class FlashChipIdModule(BaseModule):
+    name        = "FlashChipId"
+    description = "Identify the flash/EEPROM chip (package, part, voltage, protocol) before dumping"
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            self._operator_identify(
+                subject="flash/EEPROM chip",
+                choices=[
+                    "SPI NOR — SOIC-8 / WSON-8",
+                    "SPI NOR — SOIC-16 / SOP-16",
+                    "I2C EEPROM (SOIC-8)",
+                    "Parallel NOR (TSOP)",
+                    "eMMC / raw NAND (BGA)",
+                    "SD / microSD card",
+                ],
+                walkthrough=(
+                    "Identify the storage device BEFORE clipping a programmer onto it.\n"
+                    "  1. Under magnification, read the part marking (e.g. W25Q128, MX25L, AT24C, "
+                    "S25FL). Note the package (SOIC-8/16, WSON, TSOP, BGA).\n"
+                    "  2. Decode the protocol from the part/package: 8-pin + 'W25/MX25/S25' => SPI NOR; "
+                    "'24Cxx' => I2C EEPROM; TSOP parallel; BGA => eMMC/NAND.\n"
+                    "  3. CRITICAL — confirm the Vcc rail (1.8 V vs 3.3 V) from the datasheet before "
+                    "powering/clipping; a 3.3V clip on a 1.8V part can destroy it.\n"
+                    "  4. Confirm pin-1 and the SPI pinout (CS/CLK/DO/DI/WP/HOLD) for the clip.\n"
+                    "  5. Match the exact part against the flashrom supported-chip list for SpiFlashDump."),
+                references=[
+                    "flashrom supported-flash-chips list",
+                    "JEDEC SPI NOR SFDP; chip datasheet for Vcc & pinout"],
+                allow_file=True)
+            self._mark_complete("Flash chip identification recorded")
+        except Exception as e:
+            self._mark_error(str(e))
+
+
+class Db9IdentifyModule(BaseModule):
+    name        = "Db9Identify"
+    description = "Meter a DB9 port to identify RS-232/RS-485/RS-422/CAN/TTL and pinout before connecting"
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            self._operator_identify(
+                subject="DB9 serial variant, voltage & pinout",
+                choices=[
+                    "RS-232 (single-ended, +/-5..12V)",
+                    "RS-485 2-wire (differential)",
+                    "RS-485 4-wire / RS-422",
+                    "CAN over DB9 (~2.5V recessive, diff)",
+                    "TTL-level serial on DB9",
+                    "Proprietary / vendor pinout",
+                ],
+                walkthrough=(
+                    "Meter the DB9 BEFORE connecting an adapter — the wrong adapter can damage the "
+                    "port, and SerialDetect/CanAssess need to know which one to use.\n"
+                    "  1. Find GND (usually pin 5). Meter each pin to GND with the device powered/idle:\n"
+                    "       • Single-ended +/-5..12V that swings => RS-232 (TX pin3 / RX pin2 on DTE).\n"
+                    "       • Small differential (~0-5V) across a pin PAIR => RS-485/RS-422; 1 pair=2-wire, "
+                    "2 pairs=4-wire.\n"
+                    "       • ~2.5V recessive differential (CANH/CANL, often pins 7/2) => CAN bus — "
+                    "treat under the CAN safety-gate, do NOT drive it.\n"
+                    "       • 0-3.3/5V single-ended, no +/- swing => TTL-level serial (needs a TTL, not "
+                    "RS-232, adapter).\n"
+                    "  2. Record the variant, measured voltages and the resolved pinout."),
+                references=[
+                    "CAN vs RS-232 metering safety gate (CanAssess)",
+                    "RS-232 DB9 DTE pinout: pin2 RX, pin3 TX, pin5 GND"])
+            self._mark_complete("DB9 variant/voltage/pinout identification recorded")
+        except Exception as e:
+            self._mark_error(str(e))
+
+
+class UsbIdentifyModule(BaseModule):
+    name        = "UsbIdentify"
+    description = "Enumerate and classify what a device USB port exposes (serial/CDC, DFU, mass storage, HID)"
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            import shutil as _shu, subprocess as _sp, glob as _glob
+            out_dir = self.ctx.instance_dir / self.name
+            out_dir.mkdir(parents=True, exist_ok=True)
+            rf = out_dir / f"{self.ctx.file_prefix}_usb_identify.txt"
+
+            lsusb = ""
+            if _shu.which("lsusb"):
+                try:
+                    lsusb = _sp.run(["lsusb"], capture_output=True, text=True,
+                                    timeout=10).stdout
+                    lsusb += "\n" + _sp.run(["lsusb", "-v"], capture_output=True,
+                                            text=True, timeout=25).stdout
+                except Exception:
+                    pass
+            else:
+                rf.write_text("lsusb not installed — cannot enumerate USB.\n")
+                self._observe(
+                    title=f"USB identification SKIPPED — lsusb not installed — {self.ctx.instance_key}",
+                    description=("usbutils (lsusb) is not on PATH, so the device's USB "
+                                 "enumeration could not be classified. Install usbutils and re-run."),
+                    tool="lsusb", output_file=str(rf), risk="Informational")
+                self._mark_complete("USB identify SKIPPED — lsusb missing")
+                return
+
+            ttys = sorted(_glob.glob("/dev/ttyACM*") + _glob.glob("/dev/ttyUSB*"))
+            dmesg = ""
+            try:
+                dmesg = _sp.run(["dmesg"], capture_output=True, text=True,
+                                timeout=8).stdout[-4000:]
+            except Exception:
+                pass
+
+            res = _usb_classify(lsusb + "\n" + dmesg, ttys)
+            report = (f"roles={res['roles']}\nserial={res['serial']}\n"
+                      f"serial_evidence={res['serial_evidence']}\nttys={ttys}\n\n"
+                      f"-- lsusb --\n{lsusb[:6000]}\n")
+            rf.write_text(report, encoding="utf-8")
+
+            if not res["roles"]:
+                self._observe(
+                    title=f"USB enumeration inconclusive — {self.ctx.instance_key}",
+                    description=("lsusb / tty / dmesg did not classify a USB function. The device "
+                                 "may be host-only, unpowered, or require the DUT's USB-device port "
+                                 "connected to this tester. Connect it and re-run."),
+                    tool="lsusb", output_file=str(rf), risk="Informational")
+                self._mark_complete("USB identify — inconclusive (recorded)")
+                return
+
+            self._observe(
+                title=f"USB exposes: {', '.join(res['roles'])} — {self.ctx.instance_key}",
+                description="Device USB enumeration classified.\n" + report[:1200],
+                tool="lsusb", output_file=str(rf), risk="Informational")
+
+            if res["serial"]:
+                self.ctx.findings.create(
+                    ctx=self.ctx,
+                    title=f"Device USB Exposes a Serial / COM Console — {self.ctx.instance_key}",
+                    description=("The device's USB port enumerates a serial / CDC-ACM COM interface "
+                                 f"({res['serial_evidence']}). An exposed USB serial console is a "
+                                 "common undocumented management/debug path; test it for an "
+                                 "unauthenticated shell, bootloader prompt, or diagnostic menu under "
+                                 "the serial-console flow. If not required in the field, disable the "
+                                 "USB CDC function or require authentication on the console."),
+                    tool="lsusb", raw_output=report[:2000], source_type="primary",
+                    force_risk="Medium", ip="", port=str(self.ctx.instance_loc),
+                    output_file=str(rf))
+            self._mark_complete(f"USB identify — {', '.join(res['roles'])}")
+        except Exception as e:
+            self._mark_error(str(e))
+
+
+class Rj45MediaCheckModule(BaseModule):
+    name        = "Rj45MediaCheck"
+    description = "Confirm an RJ45 jack carries Ethernet (not a serial console) before assessment"
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            import subprocess as _sp
+            iface = self.ctx.config.get("test_interface", "eth0")
+            out_dir = self.ctx.instance_dir / self.name
+            out_dir.mkdir(parents=True, exist_ok=True)
+            rf = out_dir / f"{self.ctx.file_prefix}_rj45_link.txt"
+
+            carrier = operstate = ethtool = ""
+            try:
+                carrier = Path(f"/sys/class/net/{iface}/carrier").read_text()
+            except Exception:
+                pass
+            try:
+                operstate = Path(f"/sys/class/net/{iface}/operstate").read_text()
+            except Exception:
+                pass
+            try:
+                ethtool = _sp.run(["ethtool", iface], capture_output=True,
+                                  text=True, timeout=8).stdout
+            except Exception:
+                pass
+
+            state = _rj45_link_state(carrier, ethtool, operstate)
+            rf.write_text(
+                f"interface={iface}\nstate={state}\ncarrier={carrier.strip()}\n"
+                f"operstate={operstate.strip()}\n\n-- ethtool --\n{ethtool}\n",
+                encoding="utf-8")
+
+            if state == "ethernet-link-up":
+                self._observe(
+                    title=f"RJ45 carries Ethernet (link up) — {iface}",
+                    description="Ethernet carrier detected; proceeding as an Ethernet interface.",
+                    tool="ethtool", output_file=str(rf), risk="Informational")
+                self._mark_complete("RJ45 = Ethernet (link up)")
+                return
+
+            # No carrier (or indeterminate) — the jack may be a serial console.
+            res = self._operator_identify(
+                subject="RJ45 media type",
+                choices=[
+                    "Ethernet (device off / cable issue — will retry)",
+                    "Serial console on RJ45 (Cisco/Juniper rollover)",
+                    "RS-232 / RS-485 over RJ45",
+                    "Unpowered / not connected yet",
+                ],
+                walkthrough=(
+                    f"No Ethernet carrier on {iface} (state: {state}).\n"
+                    "RJ45 jacks on network/industrial/medical gear sometimes carry an ASYNC SERIAL "
+                    "CONSOLE (Cisco/Juniper 'rollover'), not Ethernet:\n"
+                    "  1. Confirm the device is powered and the cable seated; re-seat and check link LEDs.\n"
+                    "  2. Still no link? Meter the 8 pins: a steady +/-3..12V pair suggests an RS-232 "
+                    "console, unlike Ethernet's low-voltage AC differential.\n"
+                    "  3. Try a console/rollover cable + USB-serial adapter at 9600 or 115200 8N1 and "
+                    "watch for a boot banner.\n"
+                    "If this jack is serial, assess it under the UART / DB9 serial-console flow instead."),
+                references=[
+                    "Cisco RJ45 console rollover pinout",
+                    "RJ45-serial is common on managed switches, PDUs, and some medical gateways"])
+            self._mark_complete(
+                f"RJ45 media check recorded ({res.get('category') or 'noted'})")
+        except Exception as e:
+            self._mark_error(str(e))
+
+
 _MODULE_REGISTRY: dict[str, type] = {
     "Photo":            PhotoModule,
     "EthernetIface":    EthernetIfaceModule,
@@ -22891,6 +23497,14 @@ _MODULE_REGISTRY: dict[str, type] = {
     "RFIDReplay":       RFIDReplayModule,
     # 2026-06-11 review round 4 — embedded hardware extension modules.
     "JtagDetect":          JtagDetectModule,
+    "JtagConnectorId":     JtagConnectorIdModule,
+    "JtagPinDiscovery":    JtagPinDiscoveryModule,
+    "JtagProtocolId":      JtagProtocolIdModule,
+    "UartPinId":           UartPinIdModule,
+    "FlashChipId":         FlashChipIdModule,
+    "Db9Identify":         Db9IdentifyModule,
+    "UsbIdentify":         UsbIdentifyModule,
+    "Rj45MediaCheck":      Rj45MediaCheckModule,
     "SpiFlashDump":        SpiFlashDumpModule,
     "FirmwareAnalysis":    FirmwareAnalysisModule,
     "SerialConsoleLogin":  SerialConsoleLoginModule,
@@ -23013,8 +23627,8 @@ class InstanceOrchestrator:
           Kill:        Responder stop event signalled (after Nessus done)
           Wait:        Responder future joined
         """
-        sequential_pre  = ["Photo", "EthernetIface", "Ethtool", "ConfigDiscovery",
-                           "TrafficCollector", "DhcpServer"]
+        sequential_pre  = ["Photo", "EthernetIface", "Ethtool", "Rj45MediaCheck",
+                           "ConfigDiscovery", "TrafficCollector", "DhcpServer"]
         phase2_concurrent = ["BannerGrab", "Web", "Nuclei", "SSL", "SSH", "FTP", "SMB", "NFS",
                              "Dicom", "Hl7Mllp", "Fhir", "PoctTcp", "Sdc11073"]
 

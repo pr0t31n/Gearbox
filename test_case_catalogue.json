@@ -3296,6 +3296,152 @@
           "result": ""
         }
       ]
+    },
+    {
+      "name": "Interface Identification & Characterisation",
+      "test_cases": [
+        {
+          "title": "JTAG/SWD Connector & Voltage Identification",
+          "testing_tools": [
+            "JtagConnectorIdModule",
+            "multimeter",
+            "camera",
+            "calipers",
+            "JTAG/SWD breakout cable"
+          ],
+          "finding_mapping": [],
+          "methodology": [
+            "Photograph the debug header/pads under magnification; read silkscreen and locate pin-1.",
+            "Measure pin count, rows and pitch (2.54mm / 1.27mm / Tag-Connect) to name the connector family.",
+            "With the board unpowered, map GND pins by continuity to the ground plane.",
+            "Power the board and meter each pin to GND; identify VTref and the logic level (1.8/3.3/5V).",
+            "Set the probe reference to the measured VTref before any active step; record the determination."
+          ],
+          "result": ""
+        },
+        {
+          "title": "JTAG/SWD Debug Protocol & Version Identification",
+          "testing_tools": [
+            "JtagProtocolIdModule",
+            "openocd",
+            "J-Link EDU Mini",
+            "ST-Link V2"
+          ],
+          "finding_mapping": [],
+          "methodology": [
+            "From wire count and discovered signals, hypothesise the standard (1149.1 JTAG / 1149.7 cJTAG / ARM SWD).",
+            "On ARM parts, test for selectable SWJ-DP (JTAG enumeration plus the SWD/JTAG switch + DPIDR read).",
+            "Note trace/aux pins (SWO, TRACECLK, TRACEDATA[0:3]) indicating ADIv5-class debug with ETM.",
+            "Record the standard, wire mode, DP architecture/version and any trace capability."
+          ],
+          "result": ""
+        },
+        {
+          "title": "JTAG Scan-Chain IDCODE Decode & Silicon Identification",
+          "testing_tools": [
+            "JtagDetectModule",
+            "openocd"
+          ],
+          "finding_mapping": [],
+          "methodology": [
+            "Run openocd scan_chain with the resolved pinout to list every TAP, IDCODE and IR length.",
+            "Decode each 32-bit IDCODE: bit0=1, bits1-11 JEDEC manufacturer, bits12-27 part, bits28-31 version.",
+            "Resolve the manufacturer via JEP106 and map the part number to the device family and revision.",
+            "Record all IDCODEs, decoded identities and chain length as the silicon identity."
+          ],
+          "result": ""
+        },
+        {
+          "title": "UART Pinout, Voltage & Baud Identification",
+          "testing_tools": [
+            "UartPinIdModule",
+            "logic analyzer",
+            "multimeter",
+            "Bus Pirate",
+            "USB-TTL adapter"
+          ],
+          "finding_mapping": [],
+          "methodology": [
+            "Locate a 3-4 pad serial group near the SoC; find GND by continuity with the board unpowered.",
+            "Power on and meter the idle-high pin (TX) to establish the logic level (1.8/3.3/5V TTL or RS-232).",
+            "Distinguish TX (bursts on boot) from RX (quiet) with a scope or logic analyser.",
+            "Establish the baud rate by bit-width measurement, logic-analyser auto-baud, or a baud sweep.",
+            "Record the pinout, voltage level and baud before attaching an adapter for console login."
+          ],
+          "result": ""
+        },
+        {
+          "title": "Flash / EEPROM Chip Identification",
+          "testing_tools": [
+            "FlashChipIdModule",
+            "flashrom",
+            "multimeter",
+            "SOIC-8 test clip",
+            "camera"
+          ],
+          "finding_mapping": [],
+          "methodology": [
+            "Read the part marking under magnification and note the package (SOIC-8/16, WSON, TSOP, BGA).",
+            "Decode the storage protocol (SPI NOR / I2C EEPROM / parallel NOR / eMMC-NAND) from part and package.",
+            "Confirm the Vcc rail (1.8V vs 3.3V) from the datasheet BEFORE powering or clipping the chip.",
+            "Confirm pin-1 and the SPI pinout (CS/CLK/DO/DI/WP/HOLD) for the clip.",
+            "Match the exact part against the flashrom supported-chip list before dumping."
+          ],
+          "result": ""
+        },
+        {
+          "title": "DB9 Serial Variant & Voltage Identification",
+          "testing_tools": [
+            "Db9IdentifyModule",
+            "multimeter"
+          ],
+          "finding_mapping": [],
+          "methodology": [
+            "Before connecting any adapter, find GND (usually pin 5) and meter each pin to GND with the device idle.",
+            "Single-ended +/-5..12V swing => RS-232; small differential across a pair => RS-485/RS-422.",
+            "~2.5V recessive differential (CANH/CANL) => CAN bus — handle under the CAN safety gate, do not drive.",
+            "0-3.3/5V single-ended without +/- swing => TTL-level serial (needs a TTL, not RS-232, adapter).",
+            "Record the variant, measured voltages and resolved pinout to select the correct adapter."
+          ],
+          "result": ""
+        },
+        {
+          "title": "USB Function Enumeration & Serial-Console Detection",
+          "testing_tools": [
+            "UsbIdentifyModule",
+            "lsusb",
+            "usbutils"
+          ],
+          "finding_mapping": [],
+          "methodology": [
+            "Connect the device USB-device port to the tester so it enumerates.",
+            "Enumerate with lsusb / lsusb -v and check for /dev/ttyACM* and /dev/ttyUSB* nodes and dmesg lines.",
+            "Classify the exposed function(s): CDC-ACM/UART-bridge serial, mass storage, HID, DFU, RNDIS/ECM, hub.",
+            "Flag an exposed USB serial/COM console as an undocumented management/debug path to test.",
+            "Record the enumerated roles and evidence (lsusb output, tty nodes)."
+          ],
+          "result": ""
+        },
+        {
+          "title": "RJ45 Media Verification — Ethernet vs Serial Console",
+          "testing_tools": [
+            "Rj45MediaCheckModule",
+            "ethtool",
+            "multimeter",
+            "console/rollover cable",
+            "USB-serial adapter"
+          ],
+          "finding_mapping": [],
+          "methodology": [
+            "At the start of each Ethernet instance, read the test interface carrier/operstate and ethtool link.",
+            "Link up => the RJ45 carries Ethernet; proceed with the Ethernet flow.",
+            "No carrier => the jack may be an async serial console (Cisco/Juniper rollover), not Ethernet.",
+            "Confirm power/cabling; meter the 8 pins for a steady RS-232 pair; try a rollover cable at 9600/115200 8N1.",
+            "Record the media determination; if serial, assess it under the UART/DB9 serial-console flow."
+          ],
+          "result": ""
+        }
+      ]
     }
   ]
 }

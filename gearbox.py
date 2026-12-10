@@ -11222,13 +11222,14 @@ class MouseModule(BaseModule):
                     ctx=self.ctx,
                     title=f"USB HID Mouse Accepted — {self.ctx.instance_key}",
                     description=(f"The device at [{self.ctx.instance_loc}] accepted a USB "
-                                 f"HID mouse and processed its input. An unauthenticated USB "
-                                 f"HID device is an input-injection surface — combined with "
-                                 f"on-screen UI it can drive privileged actions (cf. the HID "
-                                 f"keyboard finding). Restrict USB HID enumeration via device "
-                                 f"allow-listing, USB port lockdown, or disabling unused ports."),
+                                 f"HID mouse and processed its input. A mouse alone is a weak "
+                                 f"injection vector (no keystroke/command entry); the primary "
+                                 f"concern — that the port enumerates arbitrary USB HID devices "
+                                 f"— is captured by the HID keyboard finding. Restrict USB HID "
+                                 f"enumeration via device allow-listing, USB port lockdown, or "
+                                 f"disabling unused ports."),
                     tool="manual", raw_output=answer,
-                    source_type="primary", force_risk="Medium",
+                    source_type="primary", force_risk="Low",
                     ip="", output_file=str(out_file),
                 )
             self._mark_complete(f"Mouse: {answer}")

@@ -19702,6 +19702,40 @@ def _db9_detect_heartbeats(candump_text: str) -> dict:
     return heartbeats
 
 
+def _dbcan_enumerate_ids(candump_text: str) -> dict:
+    """Enumerate CAN arbitration IDs from candump output (classic or log format),
+    WITHOUT transmitting. Pure/testable. Returns
+    {id_hex: {count, dlcs:[...], distinct_payloads:int, sample:str}}.
+    distinct_payloads>1 implies changing data = likely live control/telemetry."""
+    import re
+    from collections import defaultdict
+    # Matches:  (ts) can0 7FF#0102..   |   (ts) can0 7FF [8] 01 02 ..   |  can0 7FF [8] ..
+    pat = re.compile(
+        r'can\w*\s+([0-9A-Fa-f]{1,8})\s*(?:#(\S*)|\[(\d+)\]\s*([0-9A-Fa-f ]*))', re.I)
+    acc = defaultdict(lambda: {"count": 0, "dlcs": set(), "payloads": set(), "sample": ""})
+    for line in candump_text.splitlines():
+        m = pat.search(line)
+        if not m:
+            continue
+        cid = m.group(1).upper()
+        rec = acc[cid]
+        rec["count"] += 1
+        if m.group(2) is not None:                      # id#payload
+            payload = m.group(2).replace(" ", "")
+            rec["dlcs"].add(len(payload) // 2)
+            rec["payloads"].add(payload.upper())
+        elif m.group(3) is not None:                    # id [dlc] b b b
+            rec["dlcs"].add(int(m.group(3)))
+            rec["payloads"].add(re.sub(r"\s+", " ", (m.group(4) or "").strip()).upper())
+        if not rec["sample"]:
+            rec["sample"] = line.strip()[:120]
+    out = {}
+    for cid, rec in acc.items():
+        out[cid] = {"count": rec["count"], "dlcs": sorted(rec["dlcs"]),
+                    "distinct_payloads": len(rec["payloads"]), "sample": rec["sample"]}
+    return out
+
+
 def _db9_strip_heartbeats(candump_text: str, heartbeat_ids: set) -> str:
     """Remove all frames matching *heartbeat_ids* from *candump_text*."""
     import re
@@ -20271,6 +20305,43 @@ class CanAssessModule(BaseModule):
                 source_type="primary", force_risk="Low",
                 ip="", output_file=str(can_file),
             )
+            # ── Arbitration-ID enumeration & control-function mapping ─────────
+            id_map = _dbcan_enumerate_ids(can_text)
+            if id_map:
+                id_file = out_dir / f"{self.ctx.file_prefix}_can_arbitration_ids.txt"
+                dynamic = sum(1 for i in id_map.values() if i["distinct_payloads"] > 1)
+                rows = [f"{len(id_map)} distinct CAN arbitration ID(s) on {iface} "
+                        f"@ {bitrate} bps ({dynamic} with changing payloads):\n"]
+                for cid, info in sorted(id_map.items(), key=lambda kv: (-kv[1]["count"], kv[0])):
+                    dyn = info["distinct_payloads"] > 1
+                    rows.append(
+                        f"  ID {cid}: {info['count']} frames, DLC {info['dlcs']}, "
+                        f"{info['distinct_payloads']} distinct payload(s) "
+                        f"{'[changing -> live control/telemetry]' if dyn else '[static -> status]'}\n"
+                        f"    sample: {info['sample']}\n")
+                id_file.write_text("".join(rows))
+                self._observe(
+                    title=f"CAN Arbitration-ID Inventory — {self.ctx.instance_key}",
+                    description=(f"{len(id_map)} distinct arbitration IDs on {iface} "
+                                 f"({dynamic} with changing payloads = likely live "
+                                 f"control/telemetry)."),
+                    tool="candump", output_file=str(id_file),
+                    output_text="".join(rows)[:1500], risk="Informational")
+                self.ctx.findings.create(
+                    ctx=self.ctx,
+                    title=f"Unauthenticated CAN Control Bus — {len(id_map)} Arbitration IDs Observed",
+                    description=(
+                        f"The CAN bus on [{self.ctx.instance_loc}] carries {len(id_map)} "
+                        f"distinct addressable arbitration IDs ({dynamic} with changing "
+                        f"payloads, indicating live control/telemetry) with no link-layer "
+                        f"authentication. Any node with physical bus access can enumerate "
+                        f"control functions and is positioned to inject frames (see the replay "
+                        f"finding). Where the platform supports it, authenticate CAN traffic "
+                        f"(AUTOSAR SecOC / CANcrypt); otherwise restrict physical bus access and "
+                        f"gateway the bus from untrusted segments."),
+                    tool="candump", raw_output="".join(rows)[:2000],
+                    source_type="primary", force_risk="Medium",
+                    ip="", port=str(self.ctx.instance_loc), output_file=str(id_file))
         else:
             self.ctx.logger.warn(
                 "CAN capture produced no frames.", tool=self.name)
@@ -20315,6 +20386,42 @@ class CanAssessModule(BaseModule):
             self._mark_complete(
                 f"CAN assessment complete — {bitrate} bps on {iface} "
                 f"(replay skipped: cansend missing)")
+            return
+
+        # ── SAFETY GATE: pre-transmission metering + authorization ────────────
+        # Patient-safety-first: never transmit onto a live control bus until it
+        # is confirmed CAN (not RS-232) by metering AND the target is an
+        # authorized standby/non-clinical unit. The decision is recorded as
+        # evidence either way.
+        meter_file = out_dir / f"{self.ctx.file_prefix}_can_safety_gate.txt"
+        gate = self._prompt(
+            "SAFETY GATE — required before ANY transmission onto the CAN bus:\n"
+            "1) METER the connector's differential levels: CAN idles ~2.5 V recessive "
+            "on both lines (CAN_H driven up / CAN_L down when dominant); RS-232 swings "
+            "±5–12 V single-ended. Confirm this connector is CAN, not RS-232.\n"
+            "2) Confirm this is an AUTHORIZED non-clinical / standby target — NEVER a "
+            "patient-reachable device. Transmitting onto a live control bus can disrupt "
+            "device operation (patient-safety risk).",
+            options=["Confirmed: CAN verified by metering + authorized standby target — proceed",
+                     "Skip active transmission (keep passive results only)"],
+            prompt_type="choice", skippable=True)
+        proceed = ("proceed" in gate.lower() or "confirmed" in gate.lower()
+                   or gate.strip().startswith("1"))
+        meter_file.write_text(
+            f"CAN safety gate — [{self.ctx.instance_loc}] @ {bitrate} bps on {iface}\n"
+            f"operator response: {gate}\n"
+            f"decision: {'PROCEED with active transmission' if proceed else 'SKIP active transmission'}\n")
+        self._observe(
+            title=f"CAN Pre-Transmission Safety Gate — {self.ctx.instance_key}",
+            description=("Operator "
+                         + ("confirmed CAN (by metering) + authorized standby target"
+                            if proceed else "declined active transmission")
+                         + f" before any CAN injection on [{self.ctx.instance_loc}]."),
+            tool="manual", output_file=str(meter_file), risk="Informational")
+        if not proceed:
+            self._mark_complete(
+                f"CAN assessment complete — {bitrate} bps on {iface} "
+                f"(active transmission skipped at safety gate)")
             return
 
         self._prompt(

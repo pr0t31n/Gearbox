@@ -207,11 +207,30 @@ def cycle0_dicom_mock():
     check("dicom: unauth association High", has(items, "DICOM SCP Accepts Unauthenticated Association", "High"))
     check("dicom: C-FIND PHI Critical", has(items, "DICOM Unauthenticated Patient-Data Query", "Critical"))
 
+def cycle1_can_enum():
+    print("\n== Cycle 1: CAN arbitration-ID enumeration ==")
+    log = "\n".join([
+        "(1700000000.100000) can0 0C9#1A2B3C",     # changing payloads below
+        "(1700000000.110000) can0 0C9#1A2B3D",
+        "(1700000000.120000) can0 1F0 [8] 00 00 00 00 00 00 00 00",  # static
+        "(1700000000.130000) can0 1F0 [8] 00 00 00 00 00 00 00 00",
+        "(1700000000.140000) can0 0C9#1A2B3E",
+        "  can0  7E8   [3]  01 02 03",              # classic format
+    ])
+    ids = gbx._dbcan_enumerate_ids(log)
+    check("can enum: 3 distinct IDs", set(ids) == {"0C9", "1F0", "7E8"})
+    check("can enum: 0C9 counted 3x", ids.get("0C9", {}).get("count") == 3)
+    check("can enum: 0C9 dynamic payloads (>1)", ids.get("0C9", {}).get("distinct_payloads", 0) > 1)
+    check("can enum: 1F0 static (1 payload)", ids.get("1F0", {}).get("distinct_payloads") == 1)
+    check("can enum: 7E8 classic-format DLC parsed", ids.get("7E8", {}).get("dlcs") == [3])
+    check("can enum: empty capture -> {}", gbx._dbcan_enumerate_ids("no can frames here") == {})
+
 if __name__ == "__main__":
     cycle0_predicates()
     cycle0_fhir_live()
     cycle0_hl7_live()
     cycle0_dicom_mock()
+    cycle1_can_enum()
     print(f"\n==== SMOKE RESULT: {len(PASS)} passed, {len(FAIL)} failed ====")
     if FAIL:
         print("FAILURES:", FAIL); sys.exit(1)

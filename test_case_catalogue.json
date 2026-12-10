@@ -1026,6 +1026,36 @@
             "Document any anomalous device behavior resulting from injected traffic."
           ],
           "result": ""
+        },
+        {
+          "title": "CAN Arbitration-ID Enumeration & Control-Function Mapping",
+          "testing_tools": [
+            "CanAssessModule",
+            "candump"
+          ],
+          "finding_mapping": [
+            "GB-CAN-ENUM-001"
+          ],
+          "methodology": [
+            "From the passive (listen-only) capture, enumerate distinct CAN arbitration IDs.",
+            "For each ID record frame count, DLC(s), and distinct payloads (changing payloads indicate live control/telemetry vs static status).",
+            "Map the ID inventory as the control-function attack surface; record it as evidence. No transmission."
+          ],
+          "result": ""
+        },
+        {
+          "title": "CAN Pre-Transmission Safety Gate (CAN-vs-RS232 metering + authorization)",
+          "testing_tools": [
+            "CanAssessModule",
+            "multimeter"
+          ],
+          "finding_mapping": [],
+          "methodology": [
+            "Before ANY transmission, meter the connector differential levels to confirm CAN (~2.5V recessive) vs RS-232 (±5–12V single-ended).",
+            "Confirm the target is an authorized non-clinical/standby unit (never patient-reachable).",
+            "Record the metered determination and authorization decision as evidence; active injection proceeds only when both are confirmed."
+          ],
+          "result": ""
         }
       ]
     },

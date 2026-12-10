@@ -10987,6 +10987,36 @@ class NFSModule(BaseModule):
 # so these mark their own connected-tool photo N/A (no NEW physical tool).
 # ---------------------------------------------------------------------------
 
+def _dicom_echo_accepted(blob: str, returncode: int) -> bool:
+    """True when echoscu output shows an SCP accepted an unauthenticated association."""
+    return (returncode == 0
+            and ("Echo Response" in blob or "Association Accepted" in blob)
+            and "Association Rejected" not in blob)
+
+
+def _dicom_cfind_has_phi(blob: str) -> bool:
+    """True when a C-FIND response carried patient identifiers."""
+    return (bool(re.search(r"\(0010,0010\)|PatientName|Find Response", blob))
+            and "0 responses" not in blob.lower())
+
+
+def _hl7_is_mllp(reply: bytes) -> bool:
+    """True when a reply looks like an HL7/MLLP ACK (framing or MSA/MSH/ACK)."""
+    return (b"\x0b" in reply or b"MSA" in reply or b"MSH" in reply or b"ACK" in reply)
+
+
+def _fhir_is_capability(body: str) -> bool:
+    return bool(re.search(r'"resourceType"\s*:\s*"CapabilityStatement"', body or ""))
+
+
+def _fhir_is_phi_bundle(body: str) -> bool:
+    return bool(re.search(r'"resourceType"\s*:\s*"(Bundle|Patient)"', body or ""))
+
+
+def _fhir_smart_present(status, body: str) -> bool:
+    return status == 200 and "authorization_endpoint" in (body or "")
+
+
 class DicomModule(BaseModule):
     name            = "Dicom"
     description     = "DICOM/PACS DIMSE exposure: unauth C-ECHO association + C-FIND PHI query"
@@ -11055,9 +11085,7 @@ class DicomModule(BaseModule):
                     output_text=blob[:1500], risk="Informational")
                 # echoscu exits 0 and prints "Received Echo Response" when the SCP
                 # accepts an unauthenticated association from an arbitrary AE title.
-                accepted = (r.returncode == 0 and
-                            ("Echo Response" in blob or "Association Accepted" in blob)
-                            and "Association Rejected" not in blob)
+                accepted = _dicom_echo_accepted(blob, r.returncode)
                 if not accepted:
                     continue
                 self.ctx.findings.create(
@@ -11085,8 +11113,7 @@ class DicomModule(BaseModule):
                             f"$ {' '.join(fcmd)}\n\n── stdout ──\n{fr.stdout}\n\n── stderr ──\n{fr.stderr}\n",
                             encoding="utf-8")
                         fblob = fr.stdout + fr.stderr
-                        if re.search(r"\(0010,0010\)|PatientName|Find Response", fblob) \
-                                and "0 responses" not in fblob.lower():
+                        if _dicom_cfind_has_phi(fblob):
                             self.ctx.findings.create(
                                 ctx=self.ctx,
                                 title=f"DICOM Unauthenticated Patient-Data Query (C-FIND) — PHI Exposed — {ip}:{port}",
@@ -11176,8 +11203,7 @@ class Hl7MllpModule(BaseModule):
                     description=f"MLLP framing probe (read-only QRY^A19) against {ip}:{port}.",
                     tool="hl7-mllp", output_file=str(out_file),
                     output_text=printable[:1000], risk="Informational")
-                is_mllp = (self._SB in reply or b"MSA" in reply or b"MSH" in reply
-                           or b"ACK" in reply)
+                is_mllp = _hl7_is_mllp(reply)
                 if not is_mllp:
                     continue
                 confirmed += 1
@@ -11260,7 +11286,7 @@ class FhirModule(BaseModule):
                     st, body, _ = self._get(base + mpath)
                     cap_out = out_dir / f"{sip}_{port}_metadata{mpath.replace('/','_')}.txt"
                     cap_out.write_text(f"GET {base+mpath}\nstatus={st}\n\n{body[:8000]}\n")
-                    if st == 200 and re.search(r'"resourceType"\s*:\s*"CapabilityStatement"', body):
+                    if st == 200 and _fhir_is_capability(body):
                         is_fhir = True
                         fhir_base = base + mpath.rsplit("/", 1)[0]
                         fver = (re.search(r'"fhirVersion"\s*:\s*"([^"]+)"', body) or [None, "?"])[1]
@@ -11289,7 +11315,7 @@ class FhirModule(BaseModule):
                 st, sbody, _ = self._get(base + "/.well-known/smart-configuration")
                 smart_out = out_dir / f"{sip}_{port}_smart_configuration.txt"
                 smart_out.write_text(f"GET {base}/.well-known/smart-configuration\nstatus={st}\n\n{sbody[:8000]}\n")
-                smart_present = (st == 200 and "authorization_endpoint" in sbody)
+                smart_present = _fhir_smart_present(st, sbody)
                 self._observe(
                     title=f"FHIR SMART Configuration — {ip}:{port}",
                     description=("SMART-on-FHIR authorization config "
@@ -11303,7 +11329,7 @@ class FhirModule(BaseModule):
                     st, body, _ = self._get(base + rpath)
                     r_out = out_dir / f"{sip}_{port}_patient_read{rpath.split('?')[0].replace('/','_')}.txt"
                     r_out.write_text(f"GET {base+rpath}\nstatus={st}\n\n{body[:8000]}\n")
-                    if st == 200 and re.search(r'"resourceType"\s*:\s*"(Bundle|Patient)"', body):
+                    if st == 200 and _fhir_is_phi_bundle(body):
                         self.ctx.findings.create(
                             ctx=self.ctx,
                             title=f"Unauthenticated FHIR Patient Read (BOLA) — PHI Exposed — {ip}:{port}",
@@ -20878,6 +20904,25 @@ class SerialConsoleLoginModule(BaseModule):
             self._mark_error(str(e))
 
 
+def _astm_classify(raw: bytes) -> dict:
+    """Pure ASTM E1381/E1394 framing classifier (testable without hardware).
+    Returns framing flags and whether patient (P) / result (R) records appear."""
+    ENQ, ACK, NAK, STX, ETX, ETB = 0x05, 0x06, 0x15, 0x02, 0x03, 0x17
+    ctrl = set(raw)
+    printable = raw.decode("latin-1", "replace")
+    has_handshake = ENQ in ctrl and (ACK in ctrl or NAK in ctrl)
+    has_frames    = STX in ctrl and (ETX in ctrl or ETB in ctrl)
+    looks_astm    = bool(re.search(r"[0-9]?[HPORLMQC]\|", printable)) or has_frames
+    # Record type letter follows a line boundary OR the STX+frame-number that
+    # opens an ASTM frame (<STX> FN <record>…<CR><ETX>), so include \x02 here.
+    has_patient   = bool(re.search(r"(?:^|[\r\n\x02])[0-9]?P\|", printable))
+    has_result    = bool(re.search(r"(?:^|[\r\n\x02])[0-9]?R\|", printable))
+    return {"has_handshake": has_handshake, "has_frames": has_frames,
+            "looks_astm": looks_astm, "has_patient": has_patient,
+            "has_result": has_result,
+            "framing": has_handshake or has_frames}
+
+
 class AstmPoctModule(BaseModule):
     name        = "AstmPoct"
     description = "ASTM E1381 / POCT1-A lab-analyzer serial link: framing detection + cleartext-PHI check"
@@ -20981,12 +21026,9 @@ class AstmPoctModule(BaseModule):
                 self._mark_complete("ASTM/POCT: no serial traffic observed (idle link?)")
                 return
             # Detect ASTM E1381 framing: ENQ/ACK handshake and/or STX..ETX frames.
-            ctrl = set(raw)
-            has_handshake = self._ENQ in ctrl and (self._ACK in ctrl or self._NAK in ctrl)
-            has_frames    = self._STX in ctrl and (self._ETX in ctrl or self._ETB in ctrl)
-            # ASTM E1394 record types appear as '<n>H|', 'P|', 'O|', 'R|', 'L|' with '|' delimiters.
-            looks_astm = bool(re.search(r"[0-9]?[HPORLMQC]\|", printable)) or has_frames
-            if has_handshake or has_frames or looks_astm:
+            cls = _astm_classify(raw)
+            has_handshake, has_frames = cls["has_handshake"], cls["has_frames"]
+            if cls["has_handshake"] or cls["has_frames"] or cls["looks_astm"]:
                 self.ctx.findings.create(
                     ctx=self.ctx,
                     title=f"ASTM/LIS Serial Link Carries Cleartext Lab Data — [{self.ctx.instance_loc}]",
@@ -21001,8 +21043,7 @@ class AstmPoctModule(BaseModule):
                     source_type="primary", force_risk="High",
                     ip="", port=str(self.ctx.instance_loc), output_file=str(txt))
                 # Escalate if identifiable PHI/result records are present.
-                if re.search(r"(^|\r|\n)[0-9]?P\|", printable) or \
-                   re.search(r"(^|\r|\n)[0-9]?R\|", printable):
+                if cls["has_patient"] or cls["has_result"]:
                     self.ctx.findings.create(
                         ctx=self.ctx,
                         title=f"ASTM/LIS Cleartext PHI / Result Records Observed — [{self.ctx.instance_loc}]",

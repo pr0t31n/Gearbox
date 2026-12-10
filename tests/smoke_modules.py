@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""Reusable Gearbox smoke-test harness.
+Drives module.run() against LOCAL FAKE servers using a minimal fake ctx, and
+unit-tests the extracted pure detection predicates against canned data.
+Grows one section per implementation cycle."""
+import importlib.util, sys, tempfile, threading, socket, time, types
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import os
+GB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "gearbox.py")
+spec = importlib.util.spec_from_file_location("gbx", GB)
+gbx = importlib.util.module_from_spec(spec); spec.loader.exec_module(gbx)
+
+PASS, FAIL = [], []
+def check(name, cond):
+    (PASS if cond else FAIL).append(name)
+    print(f"  [{'PASS' if cond else 'FAIL'}] {name}")
+
+# ── fake console (module global) ────────────────────────────────────────────
+class _FakeConsole:
+    def __getattr__(self, _): return lambda *a, **k: None
+gbx.console = _FakeConsole()
+
+# ── fake ctx ────────────────────────────────────────────────────────────────
+class _Logger:
+    def info(self, *a, **k): pass
+    def warn(self, *a, **k): pass
+    def error(self, *a, **k): pass
+    def record_observation(self, **k): pass
+class _Progress:
+    def set_module_status(self, *a, **k): pass
+    def get_module_status(self, *a, **k): return ""
+    def mark_instance_complete(self, *a, **k): pass
+class _Findings:
+    def __init__(self): self.items = []
+    def create(self, **k): self.items.append(k)
+class _DB:
+    def __init__(self, ports): self._ports = [{"port": p} for p in ports]
+    def get_ports_for_host(self, ip, ctx): return self._ports
+    def get_hosts(self, ctx): return ["127.0.0.1"]
+
+def make_ctx(ports):
+    d = Path(tempfile.mkdtemp(prefix="gbx_smoke_"))
+    ctx = types.SimpleNamespace(
+        subdevice_key="sd", interface="Ethernet", instance_key="inst",
+        instance_loc="127.0.0.1", file_prefix="smoke",
+        instance_dir=d, config={}, logger=_Logger(), progress=_Progress(),
+        findings=_Findings(), db=_DB(ports))
+    return ctx
+
+def run_module(cls, ports, single_host="127.0.0.1"):
+    ctx = make_ctx(ports)
+    m = cls(ctx)
+    m._single_host_ip = single_host
+    m.run()
+    return ctx.findings.items
+
+def titles(items): return [i.get("title", "") for i in items]
+def has(items, needle, risk=None):
+    return any(needle in i.get("title", "") and (risk is None or i.get("force_risk") == risk)
+               for i in items)
+
+def free_port(candidates):
+    for p in candidates:
+        try:
+            s = socket.socket(); s.bind(("127.0.0.1", p)); s.close(); return p
+        except OSError:
+            continue
+    return None
+
+# ════════════════════════════════════════════════════════════════════════════
+# CYCLE 0 — medical modules
+# ════════════════════════════════════════════════════════════════════════════
+def cycle0_predicates():
+    print("\n== Cycle 0: pure predicates ==")
+    # DICOM
+    check("dicom echo accepted (success output)",
+          gbx._dicom_echo_accepted("I: Association Accepted\nI: Received Echo Response (Success)", 0))
+    check("dicom echo rejected not accepted",
+          not gbx._dicom_echo_accepted("E: Association Rejected", 1))
+    check("dicom cfind PHI detected",
+          gbx._dicom_cfind_has_phi("I: Find Response: 1\nI: (0010,0010) PN [DOE^JANE]"))
+    check("dicom cfind no PHI (0 responses)",
+          not gbx._dicom_cfind_has_phi("I: Find Response\n0 responses received"))
+    # HL7
+    check("hl7 MLLP reply detected",
+          gbx._hl7_is_mllp(b"\x0bMSH|^~\\&|...\rMSA|AA|1\r\x1c\x0d"))
+    check("hl7 non-MLLP not detected", not gbx._hl7_is_mllp(b"HTTP/1.1 400 Bad Request\r\n"))
+    # FHIR
+    check("fhir capability detected",
+          gbx._fhir_is_capability('{"resourceType":"CapabilityStatement","fhirVersion":"4.0.1"}'))
+    check("fhir phi bundle detected",
+          gbx._fhir_is_phi_bundle('{"resourceType":"Bundle","entry":[{"resource":{"resourceType":"Patient"}}]}'))
+    check("fhir non-fhir html not capability",
+          not gbx._fhir_is_capability("<html><body>hi</body></html>"))
+    check("fhir smart present",
+          gbx._fhir_smart_present(200, '{"authorization_endpoint":"https://x/auth"}'))
+    # ASTM
+    astm = b"\x05"  # ENQ
+    astm += b"\x02" + b"1H|\\^&|||ANALYZER^1\r" + b"\x03" + b"AB\r\n"
+    astm += b"\x02" + b"2P|1||PID123||DOE^JANE\r" + b"\x03"
+    astm += b"\x02" + b"3R|1|^^^GLU|105|mg/dL\r" + b"\x03"
+    astm += b"\x04"  # EOT
+    c = gbx._astm_classify(astm)
+    check("astm framing detected", c["framing"] and c["looks_astm"])
+    check("astm patient record detected", c["has_patient"])
+    check("astm result record detected", c["has_result"])
+    check("astm idle line not framed", not gbx._astm_classify(b"\x00\x00random noise")["framing"])
+
+def cycle0_fhir_live():
+    print("\n== Cycle 0: FHIR module vs local fake server ==")
+    port = free_port([8080, 8181, 8443, 9443])
+    if not port:
+        check("fhir: free port", False); return
+    CAP = b'{"resourceType":"CapabilityStatement","fhirVersion":"4.0.1"}'
+    SMART = b'{"authorization_endpoint":"https://x/auth","token_endpoint":"https://x/tok"}'
+    BUNDLE = b'{"resourceType":"Bundle","type":"searchset","entry":[{"resource":{"resourceType":"Patient","id":"1"}}]}'
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def do_GET(self):
+            p = self.path.split("?")[0]
+            body = CAP if p.endswith("/metadata") else \
+                   SMART if "smart-configuration" in p else \
+                   BUNDLE if p.endswith("/Patient") else b'{}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/fhir+json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers(); self.wfile.write(body)
+    srv = ThreadingHTTPServer(("127.0.0.1", port), H)
+    t = threading.Thread(target=srv.serve_forever, daemon=True); t.start()
+    try:
+        items = run_module(gbx.FhirModule, [port])
+    finally:
+        srv.shutdown()
+    print("   findings:", titles(items))
+    check("fhir: BOLA Critical finding", has(items, "Unauthenticated FHIR Patient Read", "Critical"))
+    check("fhir: no-TLS Medium finding", has(items, "FHIR API Served Without TLS", "Medium"))
+
+def cycle0_hl7_live():
+    print("\n== Cycle 0: HL7/MLLP module vs local fake server ==")
+    port = free_port([2575, 6661, 7777, 6000])
+    if not port:
+        check("hl7: free port", False); return
+    ACK = b"\x0bMSH|^~\\&|RECV|FAC|GEARBOX|TEST|20260101||ACK^A19|1|P|2.5\rMSA|AA|GBX0001\r\x1c\x0d"
+    stop = threading.Event()
+    def serve():
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(("127.0.0.1", port)); s.listen(5); s.settimeout(0.5)
+        # Loop-accept: the module opens a reachability probe first, then the real
+        # MLLP probe — two separate connections, exactly as against a real server.
+        while not stop.is_set():
+            try:
+                conn, _ = s.accept()
+            except socket.timeout:
+                continue
+            except Exception:
+                break
+            try:
+                data = conn.recv(4096)
+                if data:                 # real probe sent an MLLP frame → ACK it
+                    conn.sendall(ACK)
+            except Exception:
+                pass
+            finally:
+                time.sleep(0.05); conn.close()
+        s.close()
+    t = threading.Thread(target=serve, daemon=True); t.start()
+    time.sleep(0.2)
+    try:
+        items = run_module(gbx.Hl7MllpModule, [port])
+    finally:
+        stop.set(); t.join(timeout=2)
+    print("   findings:", titles(items))
+    check("hl7: unauth cleartext MLLP finding (High)",
+          has(items, "HL7 v2 MLLP Interface Accepts Unauthenticated", "High"))
+
+def cycle0_dicom_mock():
+    print("\n== Cycle 0: DICOM module via mocked dcmtk ==")
+    import shutil, subprocess
+    orig_which, orig_run = shutil.which, subprocess.run
+    def fake_which(x):
+        return "/usr/bin/" + x if x in ("echoscu", "findscu") else orig_which(x)
+    def fake_run(cmd, *a, **k):
+        prog = Path(cmd[0]).name
+        if prog == "echoscu":
+            out = "I: Requesting Association\nI: Association Accepted\nI: Received Echo Response (Success)\nI: Releasing Association"
+        elif prog == "findscu":
+            out = "I: Find Response: 1 (Pending)\nI: (0010,0010) PN [DOE^JANE]\nI: (0010,0020) LO [PID123]\nI: Find Response: 2 (Success)"
+        else:
+            return orig_run(cmd, *a, **k)
+        return types.SimpleNamespace(returncode=0, stdout=out, stderr="")
+    # a reachable local port so _confirm_target_reachable passes
+    port = free_port([11112, 104, 2762])
+    srv = None
+    if port:
+        srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(("127.0.0.1", port)); srv.listen(1)
+    shutil.which, subprocess.run = fake_which, fake_run
+    try:
+        items = run_module(gbx.DicomModule, [port or 11112])
+    finally:
+        shutil.which, subprocess.run = orig_which, orig_run
+        if srv: srv.close()
+    print("   findings:", titles(items))
+    check("dicom: unauth association High", has(items, "DICOM SCP Accepts Unauthenticated Association", "High"))
+    check("dicom: C-FIND PHI Critical", has(items, "DICOM Unauthenticated Patient-Data Query", "Critical"))
+
+if __name__ == "__main__":
+    cycle0_predicates()
+    cycle0_fhir_live()
+    cycle0_hl7_live()
+    cycle0_dicom_mock()
+    print(f"\n==== SMOKE RESULT: {len(PASS)} passed, {len(FAIL)} failed ====")
+    if FAIL:
+        print("FAILURES:", FAIL); sys.exit(1)

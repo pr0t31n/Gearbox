@@ -2725,6 +2725,128 @@
           "result": ""
         }
       ]
+    },
+    {
+      "name": "DICOM Imaging / PACS",
+      "test_cases": [
+        {
+          "title": "Unauthenticated DICOM Association (C-ECHO)",
+          "testing_tools": [
+            "DicomModule",
+            "dcmtk (echoscu)"
+          ],
+          "finding_mapping": [
+            "GB-MED-DICOM-001"
+          ],
+          "methodology": [
+            "Confirm the DICOM DIMSE port (104/11112/2761/2762) is reachable on the target (access check recorded as evidence).",
+            "Issue a C-ECHO verification request with an arbitrary calling AE title and no credentials (echoscu).",
+            "Determine whether the SCP accepts the association without TLS or authentication.",
+            "Record the association result as evidence."
+          ],
+          "result": ""
+        },
+        {
+          "title": "Unauthenticated Patient Query (C-FIND)",
+          "testing_tools": [
+            "DicomModule",
+            "dcmtk (findscu)"
+          ],
+          "finding_mapping": [
+            "GB-MED-DICOM-002"
+          ],
+          "methodology": [
+            "After an unauthenticated association is accepted, issue a patient-level C-FIND query (findscu).",
+            "Determine whether patient identifiers (0010,0010 / 0010,0020) are returned without authentication.",
+            "Record the returned PHI query result as evidence."
+          ],
+          "result": ""
+        }
+      ]
+    },
+    {
+      "name": "HL7 v2 / MLLP Clinical Messaging",
+      "test_cases": [
+        {
+          "title": "Unauthenticated Cleartext MLLP Listener",
+          "testing_tools": [
+            "Hl7MllpModule",
+            "socket (MLLP)"
+          ],
+          "finding_mapping": [
+            "GB-MED-HL7-001"
+          ],
+          "methodology": [
+            "Confirm the candidate MLLP port is reachable (access check recorded as evidence).",
+            "Send a read-only HL7 v2 QRY^A19 query wrapped in MLLP framing (no clinical record created).",
+            "Determine whether the interface returns an HL7 ACK/MSA over cleartext TCP with no TLS or sender authentication.",
+            "Record the reply (printable + hex) as evidence. Active message injection stays manual/authorized."
+          ],
+          "result": ""
+        }
+      ]
+    },
+    {
+      "name": "FHIR / SMART-on-FHIR API",
+      "test_cases": [
+        {
+          "title": "FHIR API Transport & SMART Configuration",
+          "testing_tools": [
+            "FhirModule",
+            "urllib (HTTP)"
+          ],
+          "finding_mapping": [
+            "GB-MED-FHIR-001"
+          ],
+          "methodology": [
+            "Confirm the HTTP(S) port is reachable (access check recorded as evidence).",
+            "Request the FHIR CapabilityStatement (/metadata) to confirm a FHIR server and its version.",
+            "Request /.well-known/smart-configuration to determine whether SMART-on-FHIR OAuth2 is advertised.",
+            "Flag the API if served over plaintext HTTP."
+          ],
+          "result": ""
+        },
+        {
+          "title": "Unauthenticated FHIR Resource Read (BOLA)",
+          "testing_tools": [
+            "FhirModule",
+            "urllib (HTTP)"
+          ],
+          "finding_mapping": [
+            "GB-MED-FHIR-002"
+          ],
+          "methodology": [
+            "Request a Patient resource query with no Authorization header.",
+            "Determine whether a FHIR Bundle/Patient resource is returned (broken object-level authorization).",
+            "Record the unauthenticated response as evidence of PHI exposure."
+          ],
+          "result": ""
+        }
+      ]
+    },
+    {
+      "name": "POCT1-A / ASTM Lab Analyzer Link",
+      "test_cases": [
+        {
+          "title": "ASTM E1381/E1394 Serial Link Framing & Cleartext PHI",
+          "testing_tools": [
+            "AstmPoctModule",
+            "pyserial"
+          ],
+          "finding_mapping": [
+            "GB-MED-ASTM-001",
+            "GB-MED-ASTM-002"
+          ],
+          "methodology": [
+            "Detect-first: confirm the serial adapter to the analyzer's LIS data port (mandatory connected-tool photo).",
+            "Listen-only: capture the serial line at ASTM-common baud rates (9600/19200/38400).",
+            "Classify ASTM E1381 framing (ENQ/ACK handshake, STX..ETX frames) and E1394 record types.",
+            "Flag cleartext lab data; escalate when patient (P) or result (R) records are observed.",
+            "Record the raw capture (hex + printable) as evidence."
+          ],
+          "result": ""
+        }
+      ]
     }
   ]
 }

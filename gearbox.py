@@ -5238,6 +5238,53 @@ class BaseModule:
                 f"the operator to choose.", tool=self.name)
         return None
 
+    def _eth_capture_ready(self, iface: str, *, require_carrier: bool = True,
+                           photo_subject: str = "", wait_s: int = 120) -> None:
+        """Prepare an Ethernet capture interface detect-first (v1.23).
+
+        Brings the interface admin-up (remediation), then — when require_carrier
+        — auto-detects link carrier and continues with NO prompt; only if no
+        link appears within wait_s does it pause with a single prompt (then
+        proceeds regardless, since an empty capture is an honest result).  A
+        mandatory photo of the inline tap is always required.
+        """
+        _net_bring_up_iface(iface)
+        if require_carrier:
+            car = _net_carrier(iface)
+            if car is True:
+                self.ctx.logger.info(
+                    f"Link carrier present on {iface} — beginning capture.",
+                    tool=self.name)
+                console.hw_status("detected", "Ethernet tap",
+                                  f"Link up on {iface}", module=self.name)
+            else:
+                console.hw_status("waiting", "Ethernet tap",
+                                  f"Waiting for link on {iface} — connect the tap "
+                                  f"inline and power the device on", module=self.name)
+                self.ctx.logger.info(
+                    f"Waiting up to {wait_s}s for link carrier on {iface} …",
+                    tool=self.name)
+                deadline = time.monotonic() + max(1, wait_s)
+                while time.monotonic() < deadline:
+                    if _net_carrier(iface) is True:
+                        car = True
+                        break
+                    time.sleep(2)
+                if car is True:
+                    self.ctx.logger.info(f"Link carrier up on {iface}.", tool=self.name)
+                    console.hw_status("detected", "Ethernet tap",
+                                      f"Link up on {iface}", module=self.name)
+                else:
+                    self._prompt(
+                        f"No link carrier detected on {iface}. Connect the Ethernet "
+                        f"tap inline on [{self.ctx.instance_loc}] and ensure the "
+                        f"device is powered on.",
+                        options=["Ready — begin capture anyway"],
+                        prompt_type="choice")
+        # Mandatory photo of the inline tap (every connected tool must have one).
+        self._require_connected_photo(
+            photo_subject or f"Ethernet tap inline on [{self.ctx.instance_loc}]")
+
 
 # ---------------------------------------------------------------------------
 # Photo Module
@@ -11310,13 +11357,11 @@ class TcpdumpRunningModule(BaseModule):
         self._mark_running()
         try:
             TEST_INTERFACE = self.ctx.config.get("test_interface", "eth0")
-            answer = self._prompt(
-                f"Connect the Ethernet tap inline on [{self.ctx.instance_loc}]. "
-                f"Ensure the device is powered on and in normal operation. "
-                f"Press Enter to begin 300-second capture.",
-                options=["Ready"], prompt_type="choice")
-            self._prompt_connected_photo(
-                f"Ethernet tap inline on [{self.ctx.instance_loc}]")
+            # Detect-first: auto-proceed once link carrier is present on the tap
+            # interface; pause only if no link appears. Mandatory tap photo.
+            self._eth_capture_ready(
+                TEST_INTERFACE, require_carrier=True,
+                photo_subject=f"Ethernet tap inline on [{self.ctx.instance_loc}]")
             out_dir = self.ctx.instance_dir / "Tcpdump_running"
             out_dir.mkdir(parents=True, exist_ok=True)
             out_file = out_dir / f"{self.ctx.file_prefix}_running.pcap"
@@ -11345,13 +11390,17 @@ class TcpdumpBootModule(BaseModule):
         self._mark_running()
         try:
             TEST_INTERFACE = self.ctx.config.get("test_interface", "eth0")
-            answer = self._prompt(
-                f"Connect the Ethernet tap inline on [{self.ctx.instance_loc}]. "
-                f"Power OFF the device, then press Enter — immediately power ON "
-                f"the device to capture boot traffic.",
-                options=["Ready — starting capture"], prompt_type="choice")
-            self._prompt_connected_photo(
+            # Boot capture needs the device powered OFF first, so carrier-wait
+            # doesn't apply — but still bring the tap iface up and require the
+            # mandatory photo. The power-cycle itself is an irreducible human act.
+            _net_bring_up_iface(TEST_INTERFACE)
+            self._require_connected_photo(
                 f"Ethernet tap inline on [{self.ctx.instance_loc}]")
+            answer = self._prompt(
+                f"With the Ethernet tap inline on [{self.ctx.instance_loc}], power "
+                f"OFF the device, then press Ready — and immediately power ON the "
+                f"device to capture boot traffic.",
+                options=["Ready — starting capture"], prompt_type="choice")
             out_dir = self.ctx.instance_dir / "Tcpdump_boot"
             out_dir.mkdir(parents=True, exist_ok=True)
             out_file = out_dir / f"{self.ctx.file_prefix}_boot.pcap"
@@ -11380,9 +11429,13 @@ class TcpdumpShutdownModule(BaseModule):
         self._mark_running()
         try:
             TEST_INTERFACE = self.ctx.config.get("test_interface", "eth0")
+            _net_bring_up_iface(TEST_INTERFACE)
+            # Mandatory tap photo; the shutdown itself is an irreducible human act.
+            self._require_connected_photo(
+                f"Ethernet tap inline on [{self.ctx.instance_loc}]")
             answer = self._prompt(
                 f"With the Ethernet tap inline on [{self.ctx.instance_loc}], "
-                f"press Enter — then immediately initiate device shutdown.",
+                f"press Ready — then immediately initiate device shutdown.",
                 options=["Ready — starting capture"], prompt_type="choice")
             out_dir = self.ctx.instance_dir / "Tcpdump_shutdown"
             out_dir.mkdir(parents=True, exist_ok=True)
@@ -12357,28 +12410,45 @@ class HdmiCECModule(BaseModule):
                 self._mark_connected_photo_na("cec-client not available")
                 return
 
-            # ── Prompt: connect the HDMI-CEC adapter ─────────────────────────
-            answer = self._prompt(
-                f"Connect your HDMI-CEC adapter (e.g. Pulse-Eight USB-CEC) to this "
-                f"machine and to the HDMI port under test [{self.ctx.instance_loc}].\n"
-                f"Ensure the adapter appears as /dev/cec0 or is otherwise recognised "
-                f"by cec-client before continuing.",
-                options=["Ready — adapter connected", "Skip — no CEC adapter available"],
-                prompt_type="choice")
-
-            if answer.lower().startswith("skip"):
-                (out_dir / f"{self.ctx.file_prefix}_cec_note.txt").write_text(
-                    "Tester skipped CEC — no HDMI-CEC adapter available.\n")
-                self._mark_skipped("No HDMI-CEC adapter available — skipped by tester")
-                self._mark_connected_photo_na("No HDMI-CEC adapter available")
-                return
-
-            self._prompt_connected_photo(
-                f"HDMI-CEC adapter connected to [{self.ctx.instance_loc}]")
-
-            # ── Confirm adapter is recognised ─────────────────────────────────
+            # ── Detect-first: is a CEC adapter ALREADY present? ──────────────
+            # If so (Pulse-Eight / kernel /dev/cec*), auto-proceed with no
+            # connect prompt; only pause when nothing is detected.
             self.ctx.logger.info("Probing for CEC adapter…", tool="cec-client")
             adapter_found, adapter_detail = self._probe_adapter(out_dir)
+            if adapter_found:
+                console.hw_status("detected", "HDMI-CEC adapter",
+                                  "CEC adapter already present (cec-client / /dev/cec*)",
+                                  module=self.name)
+                self.ctx.logger.info(
+                    "CEC adapter already present — skipping connect prompt.",
+                    tool="cec-client")
+                self._prompt_connected_photo(
+                    f"HDMI-CEC adapter connected to [{self.ctx.instance_loc}]")
+            else:
+                # ── Prompt: connect the HDMI-CEC adapter ─────────────────────
+                console.hw_status("waiting", "HDMI-CEC adapter",
+                                  f"Connect a Pulse-Eight USB-CEC adapter to "
+                                  f"[{self.ctx.instance_loc}]", module=self.name)
+                answer = self._prompt(
+                    f"Connect your HDMI-CEC adapter (e.g. Pulse-Eight USB-CEC) to this "
+                    f"machine and to the HDMI port under test [{self.ctx.instance_loc}].\n"
+                    f"Ensure the adapter appears as /dev/cec0 or is otherwise recognised "
+                    f"by cec-client before continuing.",
+                    options=["Ready — adapter connected", "Skip — no CEC adapter available"],
+                    prompt_type="choice")
+
+                if answer.lower().startswith("skip"):
+                    (out_dir / f"{self.ctx.file_prefix}_cec_note.txt").write_text(
+                        "Tester skipped CEC — no HDMI-CEC adapter available.\n")
+                    self._mark_skipped("No HDMI-CEC adapter available — skipped by tester")
+                    self._mark_connected_photo_na("No HDMI-CEC adapter available")
+                    return
+
+                self._prompt_connected_photo(
+                    f"HDMI-CEC adapter connected to [{self.ctx.instance_loc}]")
+
+                # ── Confirm adapter is recognised ─────────────────────────────
+                adapter_found, adapter_detail = self._probe_adapter(out_dir)
 
             if not adapter_found:
                 self.ctx.logger.warn(
@@ -18221,6 +18291,8 @@ HW_SIGNATURES: dict = {
     "yardstick":      {"name": "YARD Stick One",                  "kind": "subghz",    "ids": [("1d50", "605b"), ("1d50", "6048")]},
     "ubertooth":      {"name": "Ubertooth One",                   "kind": "bt",        "ids": [("1d50", "6002"), ("1d50", "6001")]},
     "proxmark3":      {"name": "Proxmark3",                       "kind": "rfid",      "ids": [("9ac4", "4b8f"), ("2d2d", "504d")]},
+    "acr122u":        {"name": "ACR122U NFC reader (libnfc)",     "kind": "rfid",      "ids": [("072f", "2200"), ("072f", "90cc")]},
+    "pulse_eight_cec":{"name": "Pulse-Eight USB-CEC adapter",     "kind": "cec",       "ids": [("2548", "1002"), ("2548", "1001")], "tty": True},
     "cc2531":         {"name": "TI CC2531",                       "kind": "zigbee",    "ids": [("0451", "16a8")]},
     "nrf52840_dongle":{"name": "Nordic nRF52840 Dongle",         "kind": "bt",        "ids": [("1915", "521f"), ("1915", "c00a"), ("1366", "1055")]},
     "canable_gs":     {"name": "CANable (gs_usb/candleLight)",    "kind": "can",       "ids": [("1d50", "606f")]},
@@ -18340,6 +18412,43 @@ def _dev_glob(pattern: str) -> set:
     except Exception as e:
         _hwwarn("dev-glob", f"glob {pattern} failed", e)
         return set()
+
+
+def _net_carrier(iface: str):
+    """Return True/False for an interface's link carrier, or None if unknown."""
+    try:
+        p = f"/sys/class/net/{iface}/carrier"
+        if os.path.exists(p):
+            with open(p) as f:
+                return f.read().strip() == "1"
+    except Exception:
+        # carrier is unreadable (EINVAL) while the iface is admin-down — fall
+        # through to operstate rather than treating it as an error.
+        pass
+    try:
+        op = f"/sys/class/net/{iface}/operstate"
+        if os.path.exists(op):
+            st = open(op).read().strip().lower()
+            if st == "up":
+                return True
+            if st in ("down", "lowerlayerdown"):
+                return False
+    except Exception as e:
+        _hwwarn("net/carrier", f"could not read link state for {iface}", e)
+    return None
+
+
+def _net_bring_up_iface(iface: str) -> None:
+    """Best-effort `ip link set <iface> up` (remediation), with the outcome logged."""
+    if not _IS_LINUX:
+        return
+    try:
+        r = subprocess.run(["ip", "link", "set", iface, "up"],
+                           capture_output=True, text=True, timeout=8)
+        if r.returncode != 0 and (r.stderr or "").strip():
+            _hwwarn("net/linkup", f"could not bring {iface} up: {(r.stderr or '').strip()[:160]}")
+    except Exception as e:
+        _hwwarn("net/linkup", f"bringing {iface} up raised", e)
 
 
 def _hw_snapshot() -> dict:
@@ -19767,6 +19876,18 @@ class CanAssessModule(BaseModule):
 # RFID Modules
 # ---------------------------------------------------------------------------
 
+def _rfid_libnfc_present() -> bool:
+    """Quick, bounded check for an attached libnfc reader (ACR122U / PN532)."""
+    if not shutil.which("nfc-list"):
+        return False
+    try:
+        r = subprocess.run(["nfc-list"], capture_output=True, text=True, timeout=8)
+        out = ((r.stdout or "") + (r.stderr or "")).lower()
+        return ("opened" in out or "nfc device" in out) and "unable to open" not in out
+    except Exception:
+        return False
+
+
 def _rfid_chameleon_cli() -> Optional[str]:
     """Locate a Chameleon Ultra CLI (alternate HF/LF reader/emulator to Proxmark3).
     Checks the common command names shipped by RfidResearchGroup/ChameleonUltra."""
@@ -20308,21 +20429,40 @@ class RFIDDeepReadModule(BaseModule):
         self._mark_running()
         try:
             import shutil as _shu, subprocess as _sp
-            self._prompt(f"Place an RFID/NFC tag on the reader. Tool will attempt full "
-                          + "key recovery via mfoc (timing attack). Press Enter to begin.",
-                          options=["Ready"], prompt_type="choice")
             out_dir = self.ctx.instance_dir / "RFIDDeepRead"
             out_dir.mkdir(parents=True, exist_ok=True)
+            # Detect-first: identify a libnfc reader (ACR122U by USB VID/PID, or
+            # any reader that answers `nfc-list`), watch for plug-in, mandatory
+            # photo. Placing the tag on the reader is the one irreducible act.
+            desc = self._acquire_hardware(
+                kind="RFID/NFC reader (libnfc)",
+                kinds={"rfid"},
+                probe=_rfid_libnfc_present,
+                connect_hint=("Connect a libnfc-compatible reader — ACR122U or PN532 — "
+                              "and place the MIFARE Classic tag on it. Gearbox will "
+                              "attempt full key recovery via mfoc (nested/darkside). "
+                              f"Testing port: [{self.ctx.instance_loc}]."),
+                photo_subject=(f"RFID/NFC reader + tag at [{self.ctx.instance_loc}]"),
+                timeout=180)
+            if not desc:
+                self._mark_skipped("No RFID/NFC reader connected (operator skipped)")
+                return
             mfoc    = _shu.which("mfoc")
             mfcuk   = _shu.which("mfcuk")
             nfclist = _shu.which("nfc-list")
+            # Remediation: install libnfc + mfoc/mfcuk if nothing is present.
+            if not any((mfoc, mfcuk, nfclist)):
+                _hw_ensure_cli("nfc-list", apt="libnfc-bin", context="rfid")
+                _hw_ensure_cli("mfoc", apt="mfoc", context="rfid")
+                _hw_ensure_cli("mfcuk", apt="mfcuk", context="rfid")
+                mfoc, mfcuk, nfclist = _shu.which("mfoc"), _shu.which("mfcuk"), _shu.which("nfc-list")
             if not any((mfoc, mfcuk, nfclist)):
                 self.ctx.findings.create(
                     ctx=self.ctx,
                     title="RFID deep read SKIPPED — no mfoc/mfcuk/nfc-list installed",
                     description=("Gearbox attempted extended RFID enumeration but none "
-                                  "of mfoc, mfcuk, or nfc-list is installed. Install "
-                                  "libnfc-bin + mfoc + mfcuk and re-run."),
+                                  "of mfoc, mfcuk, or nfc-list is installed and auto-install "
+                                  "failed. Install libnfc-bin + mfoc + mfcuk and re-run."),
                     tool="mfoc/mfcuk/nfc-list",
                     raw_output="no RFID tools present",
                     source_type="primary", force_risk="Informational",

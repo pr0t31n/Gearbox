@@ -2893,6 +2893,24 @@
             "Record the raw capture (hex + printable) as evidence."
           ],
           "result": ""
+        },
+        {
+          "title": "Networked Lab Analyzer ASTM/LIS-over-TCP Cleartext & PHI Check",
+          "testing_tools": [
+            "PoctTcpModule",
+            "socket"
+          ],
+          "finding_mapping": [
+            "GB-MED-POCT-TCP-001",
+            "GB-MED-POCT-TCP-002"
+          ],
+          "methodology": [
+            "Confirm the target analyzer port is reachable (TCP probe recorded as evidence).",
+            "Read-only: listen for broadcast STX frames; if silent, send a single ENQ (ASTM establishment) and listen again — never an order/result record.",
+            "Classify ASTM E1381/E1394 framing (handshake / STX..ETX frames) over the TCP stream.",
+            "Raise High on cleartext ASTM-over-TCP; escalate to Critical when patient (P) / result (R) records appear."
+          ],
+          "result": ""
         }
       ]
     },

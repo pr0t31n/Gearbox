@@ -290,6 +290,25 @@ def cycle5_firmware():
     check("fw: benign file yields nothing", not any("benign.conf" in r["path"] for r in res))
     check("fw: empty entries -> []", gbx._fw_rootfs_findings([]) == [])
 
+def cycle6_poct_tcp():
+    print("\n== Cycle 6: POCT/ASTM-over-TCP detection (reuses _astm_classify) ==")
+    # Analyzer broadcast over TCP: ENQ handshake then STX-framed P (patient) and
+    # R (result) ASTM records — exactly what PoctTcpModule reads off the socket.
+    frame = (b"\x05"                                   # ENQ establishment
+             b"\x021H|\\^&|||analyzer\r\x03"            # H header frame
+             b"\x022P|1||PID42||Doe^Jane\r\x03"         # P patient record (after STX+seq)
+             b"\x023R|1|^^^Glucose|126|mg/dL\r\x03"     # R result record
+             b"\x04")                                   # EOT
+    cls = gbx._astm_classify(frame)
+    # Broadcast mode (ENQ + EOT, no ACK) has no full handshake; detection rides on frames.
+    check("poct: no false handshake without ACK", cls["has_handshake"] is False)
+    check("poct: STX..ETX frames detected (module gate)", cls["has_frames"] is True)
+    check("poct: patient (P) record detected", cls["has_patient"] is True)
+    check("poct: result (R) record detected", cls["has_result"] is True)
+    check("poct: looks_astm True", cls["looks_astm"] is True)
+    check("poct: plain HTTP not misclassified as ASTM",
+          gbx._astm_classify(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n")["looks_astm"] is False)
+
 if __name__ == "__main__":
     cycle0_predicates()
     cycle0_fhir_live()
@@ -300,6 +319,7 @@ if __name__ == "__main__":
     cycle3_jtag()
     cycle4_usb_mitm()
     cycle5_firmware()
+    cycle6_poct_tcp()
     print(f"\n==== SMOKE RESULT: {len(PASS)} passed, {len(FAIL)} failed ====")
     if FAIL:
         print("FAILURES:", FAIL); sys.exit(1)

@@ -512,7 +512,7 @@ INTERFACE_MODULES: dict[str, list[str]] = {
     "Ethernet":     ["Photo", "EthernetIface", "Ethtool", "ConfigDiscovery",
                      "TrafficCollector", "DhcpServer", "NmapLive", "Nessus", "Responder",
                      "NmapPort", "BannerGrab", "Web", "Nuclei", "SSL", "SSH", "FTP", "SMB", "NFS",
-                     "Dicom", "Hl7Mllp", "Fhir",
+                     "Dicom", "Hl7Mllp", "Fhir", "PoctTcp",
                      "EthernetCleanup"],
     "USB":          ["Photo", "UsbPower", "Keyboard", "KeyCombos", "Mouse", "BashBunny",
                      "UsbMassStorage", "UsbEthernetAdapter", "UsbMitm"],
@@ -11228,6 +11228,114 @@ class Hl7MllpModule(BaseModule):
             self._mark_error(str(e))
 
 
+class PoctTcpModule(BaseModule):
+    name            = "PoctTcp"
+    description     = "Networked lab analyzer ASTM/LIS-over-TCP link: cleartext + PHI check (read-only)"
+    concurrent_safe = True
+    _PORTS = (5000, 12000, 6004, 3100, 7000, 1234)
+    _ENQ = b"\x05"
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            import socket as _sock
+            hosts   = self._target_hosts()
+            out_dir = self.ctx.instance_dir / "PoctTcp"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            work = []
+            for ip in hosts:
+                for p in self.ctx.db.get_ports_for_host(ip, self.ctx):
+                    if p["port"] in self._PORTS:
+                        work.append((ip, p["port"]))
+            if not work:
+                self._mark_connected_photo_na("POCT/ASTM-over-TCP runs over the network — no tool connected")
+                self._mark_na_complete("PoctTcp")
+                return
+            confirmed = 0
+            for ip, port in work:
+                ok, _ = self._confirm_target_reachable(ip, port, service="poct-astm-tcp", out_dir=out_dir)
+                if not ok:
+                    continue
+                sip = ip.replace(".", "_")
+                out_file = out_dir / f"{sip}_{port}_poct.txt"
+                # Read-only: listen first (analyzers in broadcast mode push STX frames);
+                # if silent, send a single ENQ (ASTM establishment) and listen again.
+                # No order/result records are ever sent.
+                raw = b""
+                try:
+                    with _sock.create_connection((ip, port), timeout=8) as s:
+                        s.settimeout(5)
+                        import time as _t
+                        end = _t.monotonic() + 6
+                        sent_enq = False
+                        while _t.monotonic() < end and len(raw) < 8192:
+                            try:
+                                chunk = s.recv(2048)
+                            except _sock.timeout:
+                                chunk = b""
+                            if chunk:
+                                raw += chunk
+                            elif not sent_enq:
+                                try:
+                                    s.sendall(self._ENQ)
+                                except Exception:
+                                    break
+                                sent_enq = True
+                            else:
+                                break
+                except Exception as exc:
+                    out_file.write_text(f"POCT/ASTM-TCP probe error {ip}:{port}: {exc}\n")
+                    continue
+                printable = raw.decode("latin-1", "replace")
+                out_file.write_text(
+                    f"POCT/ASTM-over-TCP probe {ip}:{port} (read-only listen + ENQ)\n"
+                    f"bytes: {len(raw)}\n\n── printable ──\n{printable}\n\n"
+                    f"── hex ──\n{raw.hex(' ')}\n", encoding="utf-8")
+                self._observe(
+                    title=f"POCT/ASTM-over-TCP Probe — {ip}:{port}",
+                    description=f"Read-only listen + ENQ probe against {ip}:{port}.",
+                    tool="poct-tcp", output_file=str(out_file),
+                    output_text=printable[:1000], risk="Informational")
+                if not raw:
+                    continue
+                cls = _astm_classify(raw)
+                if not (cls["has_handshake"] or cls["has_frames"] or cls["looks_astm"]):
+                    continue
+                confirmed += 1
+                self.ctx.findings.create(
+                    ctx=self.ctx,
+                    title=f"Lab Analyzer ASTM/LIS-over-TCP Link Carries Cleartext Data — {ip}:{port}",
+                    description=("A networked point-of-care / lab analyzer answered an "
+                                  "unauthenticated ASTM E1381/E1394 (LIS) exchange over cleartext "
+                                  "TCP — no TLS and no authentication. Patient results and "
+                                  "demographics traverse the network in the clear, readable or "
+                                  "injectable by any host on the segment. Move the link to an "
+                                  "authenticated/encrypted transport (POCT1-A2 over TLS), "
+                                  "restrict it to the data-manager host, and segment the analyzer "
+                                  "network. NOTE: active injection must stay manual and separately "
+                                  "authorised."),
+                    tool="poct-tcp", raw_output=printable[:2000],
+                    source_type="primary", force_risk="High",
+                    ip=ip, port=str(port), output_file=str(out_file))
+                if cls["has_patient"] or cls["has_result"]:
+                    self.ctx.findings.create(
+                        ctx=self.ctx,
+                        title=f"ASTM/LIS-over-TCP Cleartext PHI / Result Records Observed — {ip}:{port}",
+                        description=("Patient (P) and/or result (R) ASTM records were observed in "
+                                      "cleartext over TCP — protected health information is exposed "
+                                      "to any host on the network segment."),
+                        tool="poct-tcp", raw_output=printable[:2000],
+                        source_type="primary", force_risk="Critical",
+                        force_classification="Validated",
+                        ip=ip, port=str(port), output_file=str(out_file))
+            self._mark_connected_photo_na("POCT/ASTM-over-TCP runs over the network — no tool connected")
+            self._mark_complete(
+                f"POCT/ASTM-over-TCP: {confirmed} cleartext link(s) of {len(work)} port(s)")
+        except Exception as e:
+            self.ctx.logger.error(f"POCT/ASTM-TCP module failed: {e}", exc=e, tool="poct-tcp")
+            self._mark_error(str(e))
+
+
 class FhirModule(BaseModule):
     name            = "Fhir"
     description     = "FHIR / SMART-on-FHIR exposure: capability statement, SMART config, unauth resource read"
@@ -21659,6 +21767,7 @@ _MODULE_REGISTRY: dict[str, type] = {
     "Dicom":            DicomModule,
     "Hl7Mllp":          Hl7MllpModule,
     "Fhir":             FhirModule,
+    "PoctTcp":          PoctTcpModule,
     "UsbPower":         UsbPowerModule,
     "Keyboard":         KeyboardModule,
     "KeyCombos":        KeyCombosModule,
@@ -21797,7 +21906,7 @@ class InstanceOrchestrator:
         sequential_pre  = ["Photo", "EthernetIface", "Ethtool", "ConfigDiscovery",
                            "TrafficCollector", "DhcpServer"]
         phase2_concurrent = ["BannerGrab", "Web", "Nuclei", "SSL", "SSH", "FTP", "SMB", "NFS",
-                             "Dicom", "Hl7Mllp", "Fhir"]
+                             "Dicom", "Hl7Mllp", "Fhir", "PoctTcp"]
 
         # Register ctx so _ethernet_shutdown_cleanup() can reach Responder/Nessus
         # if a SIGINT, SIGTERM, or "Cancel" fires mid-assessment.

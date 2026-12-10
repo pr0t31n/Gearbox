@@ -5195,6 +5195,49 @@ class BaseModule:
         self._mark_connected_photo_na(f"{kind} not connected")
         return None
 
+    def _hw_autopick(self, table: list, kind: str, *, announce: bool = True):
+        """Detect-first picker helper (v1.23): if exactly one entry in *table*
+        matches an attached device by usb_ids (or its probe), auto-select and
+        announce it with NO prompt; the operator can still override.  Returns
+        the entry dict, or None when zero or several match (caller then prompts).
+        This turns every _*_HARDWARE roster into an auto-identifier.
+        """
+        try:
+            snap = _hw_snapshot()
+        except Exception as e:
+            _hwwarn("autopick", f"hardware snapshot failed for {kind}", e)
+            return None
+        matched = []
+        for h in table:
+            hit = False
+            for (vid, pid) in (h.get("usb_ids") or []):
+                if (str(vid).lower(), str(pid).lower()) in snap["usb"]:
+                    hit = True
+                    break
+            if not hit and h.get("probe"):
+                pr = h["probe"]
+                try:
+                    hit = bool(pr()) if callable(pr) else bool(shutil.which(str(pr)))
+                except Exception as e:
+                    _hwwarn("autopick", f"probe for '{h.get('label', kind)}' raised", e)
+                    hit = False
+            if hit:
+                matched.append(h)
+        if len(matched) == 1:
+            h = matched[0]
+            if announce:
+                console.hw_status("detected", kind,
+                                  f"Detected {h.get('label', kind)}", module=self.name)
+                self.ctx.logger.info(
+                    f"Auto-detected {kind}: {h.get('label', '')} — pre-selected "
+                    f"(operator may override).", tool=self.name)
+            return h
+        if len(matched) > 1:
+            self.ctx.logger.info(
+                f"{len(matched)} candidate {kind} device(s) attached — prompting "
+                f"the operator to choose.", tool=self.name)
+        return None
+
 
 # ---------------------------------------------------------------------------
 # Photo Module
@@ -12700,6 +12743,7 @@ _BT_HARDWARE: list[dict] = [
                "Also drives active link-layer MITM/injection via WHAD",
                "  (wble-central / wble-periph / wble-proxy)."]},
     {"key": "ubertooth", "sniffer": True, "crackle_ready": True,
+     "usb_ids": [("1d50", "6002"), ("1d50", "6001")],
      "label": "Ubertooth One — ubertooth-btle",
      "quiver": "FIRMWARE - Firmware Update (ubertooth-dfu)",
      "setup": ["Flash/update with Quiver payload: 'FIRMWARE - Firmware Update",
@@ -12707,6 +12751,7 @@ _BT_HARDWARE: list[dict] = [
                "Capture: ubertooth-btle -f -t <MAC> -q crack.pcap",
                "  (-q = LL_WITH_PHDR 256, -c = PPI 192 — both crackle-native)."]},
     {"key": "microbit", "sniffer": True, "crackle_ready": True,
+     "usb_ids": [("0d28", "0204")],
      "label": "BBC micro:bit ×1-3 — btlejack (follow / jam / hijack)",
      "quiver": None,
      "setup": ["Flash: btlejack -i  (writes firmware to every mounted micro:bit).",
@@ -12730,6 +12775,7 @@ _BT_HARDWARE: list[dict] = [
                "Output linktype LE_LL_WITH_PHDR (256) → crackle-readable. One board",
                "  also covers Zigbee + sub-GHz sniffing (swap firmware via Quiver)."]},
     {"key": "hackrf", "sniffer": True, "crackle_ready": False,
+     "usb_ids": [("1d50", "6089"), ("1fc9", "000c")],
      "label": "HackRF One (+ PortaPack) — SDR BLE advertising sweep",
      "quiver": "FIRMWARE - Firmware Update (hackrf)",
      "setup": ["SDR capture of the 3 BLE advertising channels (37/38/39).",
@@ -13283,8 +13329,10 @@ class BluetoothModule(BaseModule):
     # ── Phase 0 — hardware selection + setup ────────────────────────────────
     def _phase0_hardware(self) -> Optional[dict]:
         self._event("Phase 0 — hardware selection & setup")
-        labels = [h["label"] for h in _BT_HARDWARE]
-        choice = self._prompt(
+        hw = self._hw_autopick(_BT_HARDWARE, "Bluetooth adapter/sniffer")
+        if hw is None:
+            labels = [h["label"] for h in _BT_HARDWARE]
+            choice = self._prompt(
             "Select the Bluetooth testing hardware in use. Passive sniffing / "
             "crackle / LESC-confirmation require a flashed sniffer board (options "
             "2-6); option 1 covers active GATT + pairing only.\n"
@@ -13292,7 +13340,9 @@ class BluetoothModule(BaseModule):
             options=labels + ["Skip Bluetooth testing"],
             prompt_type="choice", skippable=True)
 
-        hw = next((h for h in _BT_HARDWARE if h["label"] == choice), None)
+            hw = next((h for h in _BT_HARDWARE if h["label"] == choice), None)
+        else:
+            choice = hw["label"]
         if hw is None or (choice or "").lower().startswith("skip"):
             # Operator skipped, or no hardware — honest SKIPPED finding.
             self._f(self.T_SKIPPED,
@@ -14186,6 +14236,7 @@ class BluetoothModule(BaseModule):
 _WIFI_HARDWARE: list[dict] = [
     {"key": "alfa_acm", "monitor": True, "injection": True, "dualband": True,
      "label": "Alfa AWUS036ACM (MediaTek MT7612U) — dual-band a/b/g/n/ac",
+     "usb_ids": [("0e8d", "7612"), ("0e8d", "7632")],
      "quiver": None,
      "setup": ["No firmware flash — mt76x2u driver is in-tree on modern kernels.",
                "Plug in, then `sudo airmon-ng check kill; sudo airmon-ng start wlan0`.",
@@ -14194,12 +14245,14 @@ _WIFI_HARDWARE: list[dict] = [
                "Verify injection with `aireplay-ng --test <mon>`."]},
     {"key": "alfa_neh", "monitor": True, "injection": True, "dualband": False,
      "label": "Alfa AWUS036NEH (Ralink RT3070) — 2.4 GHz b/g/n",
+     "usb_ids": [("148f", "3070"), ("148f", "5370")],
      "quiver": None,
      "setup": ["In-tree rt2800usb driver. `airmon-ng start wlan0`.",
                "2.4 GHz only — good injection range for legacy/WPA2 networks;",
                "  cannot see or test 5 GHz APs (use the ACM for dual-band)."]},
     {"key": "alfa_h", "monitor": True, "injection": True, "dualband": False,
      "label": "Alfa AWUS036H (Realtek RTL8187) — 2.4 GHz b/g (legacy)",
+     "usb_ids": [("0bda", "8187"), ("0bda", "8189")],
      "quiver": None,
      "setup": ["rtl8187 driver. `airmon-ng start wlan0`.",
                "Legacy 802.11b/g — strongest choice for WEP / older-AP work and",
@@ -14474,8 +14527,10 @@ class WiFiModule(BaseModule):
     # ── Phase 0 — hardware / monitor-mode setup ─────────────────────────────
     def _phase0_hardware(self) -> Optional[dict]:
         self._event("Phase 0 — hardware selection & monitor-mode setup")
-        labels = [h["label"] for h in _WIFI_HARDWARE]
-        choice = self._prompt(
+        hw = self._hw_autopick(_WIFI_HARDWARE, "Wi-Fi adapter")
+        if hw is None:
+            labels = [h["label"] for h in _WIFI_HARDWARE]
+            choice = self._prompt(
             "Select the Wi-Fi testing adapter in use. Monitor-mode capture, PMKID, "
             "handshake and 802.11w/deauth testing require a monitor+injection adapter "
             "(Alfa ACM/NEH/H or Pineapple). The WiFi Duck is a BadUSB/beacon tool only "
@@ -14484,7 +14539,9 @@ class WiFiModule(BaseModule):
             options=labels + ["Skip Wi-Fi testing"],
             prompt_type="choice", skippable=True)
 
-        hw = next((h for h in _WIFI_HARDWARE if h["label"] == choice), None)
+            hw = next((h for h in _WIFI_HARDWARE if h["label"] == choice), None)
+        else:
+            choice = hw["label"]
         if hw is None or (choice or "").lower().startswith("skip"):
             self._f(self.T_SKIPPED,
                     "No Wi-Fi monitor-mode adapter was selected for this instance, so "
@@ -15093,6 +15150,7 @@ class WiFiModule(BaseModule):
 _SUBGHZ_HARDWARE: list[dict] = [
     {"key": "yardstick", "tx_capable": True, "sdr": False,
      "label": "Great Scott YARD Stick One (rfcat) — TX/RX 300-928 MHz OOK/ASK/FSK/MSK",
+     "usb_ids": [("1d50", "605b"), ("1d50", "6048")],
      "quiver": None,
      "setup": ["No flash needed for stock RfCat firmware; `rfcat -r` opens the shell.",
                "Capture:  rfcat  (setFreq/setMdmModulation, RFrecv() to record bytes).",
@@ -15100,6 +15158,7 @@ _SUBGHZ_HARDWARE: list[dict] = [
                "Best for fixed/rolling-code REMOTE capture + benign bench replay."]},
     {"key": "hackrf", "tx_capable": True, "sdr": True,
      "label": "HackRF One + PortaPack — wideband SDR (1 MHz-6 GHz), hackrf_transfer/sweep",
+     "usb_ids": [("1d50", "6089"), ("1d50", "cc15"), ("1fc9", "000c")],
      "quiver": None,
      "setup": ["No flash needed; `hackrf_info` confirms the board.",
                "Survey:   hackrf_sweep -f 300:928 -1 -r sweep.csv  (spectrum bins).",
@@ -15108,6 +15167,7 @@ _SUBGHZ_HARDWARE: list[dict] = [
                "rtl_433 can also drive HackRF via SoapySDR (-d driver=hackrf)."]},
     {"key": "rtlsdr", "tx_capable": False, "sdr": True,
      "label": "RTL-SDR (RTL2832U) — RX-only dongle for rtl_433 decode/survey",
+     "usb_ids": [("0bda", "2838"), ("0bda", "2832")],
      "quiver": None,
      "setup": ["Plug in; `rtl_test` confirms the dongle.",
                "Decode:   rtl_433 -f 433.92M -A -F json  (auto-decodes ~250 protocols).",
@@ -15120,6 +15180,7 @@ _SUBGHZ_HARDWARE: list[dict] = [
                "Also drives rfcat-style TX for controlled replay on supported builds."]},
     {"key": "flipper", "tx_capable": True, "sdr": False,
      "label": "Flipper Zero (CC1101) — sub-GHz capture/replay (315/433/868/915 MHz)",
+     "usb_ids": [("0483", "5740")],
      "quiver": None,
      "setup": ["Use the on-device Sub-GHz app: Read / Read RAW to capture, Save to .sub.",
                "Frequency Analyzer locates the active carrier before capturing.",
@@ -15269,16 +15330,20 @@ class SubGHzModule(BaseModule):
     # ── Phase 0 — hardware selection + tool check ───────────────────────────
     def _phase0_hardware(self) -> Optional[dict]:
         self._event("Phase 0 — hardware selection & setup")
-        labels = [h["label"] for h in _SUBGHZ_HARDWARE]
-        choice = self._prompt(
-            "Select the Sub-GHz (300–928 MHz) testing radio in use. RX-only decode "
-            "needs an RTL-SDR or HackRF (rtl_433); capture+replay needs a TX-capable "
-            "radio (YARD Stick One / HackRF / CatSniffer / Flipper Zero).\n"
-            "Refer to Quiver to flash a sniffer board's firmware before continuing.",
-            options=labels + ["Skip Sub-GHz testing"],
-            prompt_type="choice", skippable=True)
-
-        hw = next((h for h in _SUBGHZ_HARDWARE if h["label"] == choice), None)
+        # Detect-first: auto-identify an attached radio by USB VID/PID.
+        hw = self._hw_autopick(_SUBGHZ_HARDWARE, "Sub-GHz radio")
+        if hw is None:
+            labels = [h["label"] for h in _SUBGHZ_HARDWARE]
+            choice = self._prompt(
+                "Select the Sub-GHz (300–928 MHz) testing radio in use. RX-only decode "
+                "needs an RTL-SDR or HackRF (rtl_433); capture+replay needs a TX-capable "
+                "radio (YARD Stick One / HackRF / CatSniffer / Flipper Zero).\n"
+                "Refer to Quiver to flash a sniffer board's firmware before continuing.",
+                options=labels + ["Skip Sub-GHz testing"],
+                prompt_type="choice", skippable=True)
+            hw = next((h for h in _SUBGHZ_HARDWARE if h["label"] == choice), None)
+        else:
+            choice = hw["label"]
         if hw is None or (choice or "").lower().startswith("skip"):
             self._f(self.T_SKIPPED,
                     "No sub-GHz radio was selected for this instance, so 300–928 MHz "
@@ -15829,8 +15894,10 @@ class UWBModule(BaseModule):
     # ── Phase 0 — hardware selection + setup ────────────────────────────────
     def _phase0_hardware(self):
         self._event("Phase 0 — hardware selection & setup")
-        labels = [h["label"] for h in _UWB_HARDWARE]
-        choice = self._prompt(
+        hw = self._hw_autopick(_UWB_HARDWARE, "UWB sniffer")
+        if hw is None:
+            labels = [h["label"] for h in _UWB_HARDWARE]
+            choice = self._prompt(
             "Select the UWB testing hardware in use. All options are PASSIVE "
             "listeners — set the sniffer to the DUT's channel / preamble / STS "
             "config before capturing. Refer to Quiver to flash the board's "
@@ -15838,7 +15905,9 @@ class UWBModule(BaseModule):
             options=labels + ["Skip UWB testing"],
             prompt_type="choice", skippable=True)
 
-        hw = next((h for h in _UWB_HARDWARE if h["label"] == choice), None)
+            hw = next((h for h in _UWB_HARDWARE if h["label"] == choice), None)
+        else:
+            choice = hw["label"]
         if hw is None or (choice or "").lower().startswith("skip"):
             self._f(self.T_SKIPPED,
                     "No UWB sniffer board (Heltec UWB dongle / Qorvo DWM3001CDK / "
@@ -16827,6 +16896,7 @@ _ZWAVE_REGIONS: list[dict] = [
 # payload that provisions the board (see /opt/pr0t31n/Quiver).
 _ZWAVE_HARDWARE: list[dict] = [
     {"key": "hackrf", "sdr": True, "tx_capable": True,
+     "usb_ids": [("1d50", "6089"), ("1fc9", "000c")],
      "label": "HackRF One — EZ-Wave / scapy-radio (GNU Radio SDR)",
      "quiver": "FIRMWARE - Firmware Update (hackrf)",
      "setup": ["Update host tools/firmware via Quiver: 'FIRMWARE - Firmware Update (hackrf)'.",
@@ -17039,8 +17109,10 @@ class ZWaveModule(BaseModule):
     # ── Phase 0 — hardware selection + setup ────────────────────────────────
     def _phase0_hardware(self) -> Optional[dict]:
         self._event("Phase 0 — hardware selection & setup")
-        labels = [h["label"] for h in _ZWAVE_HARDWARE]
-        choice = self._prompt(
+        hw = self._hw_autopick(_ZWAVE_HARDWARE, "Z-Wave radio")
+        if hw is None:
+            labels = [h["label"] for h in _ZWAVE_HARDWARE]
+            choice = self._prompt(
             "Select the Z-Wave testing hardware in use. Passive capture works "
             "with any option; RF-active tests (replay / downgrade) require a "
             "TX-capable SDR (HackRF).\n"
@@ -17048,7 +17120,9 @@ class ZWaveModule(BaseModule):
             options=labels + ["Skip Z-Wave testing"],
             prompt_type="choice", skippable=True)
 
-        hw = next((h for h in _ZWAVE_HARDWARE if h["label"] == choice), None)
+            hw = next((h for h in _ZWAVE_HARDWARE if h["label"] == choice), None)
+        else:
+            choice = hw["label"]
         if hw is None or (choice or "").lower().startswith("skip"):
             self._f(self.T_SKIPPED,
                     "No Z-Wave SDR or sniffer was selected for this instance, so "
@@ -17631,8 +17705,10 @@ class LoRaModule(BaseModule):
     # ── Phase 0 — hardware selection + setup ────────────────────────────────
     def _phase0_hardware(self) -> Optional[dict]:
         self._event("Phase 0 — hardware selection & setup")
-        labels = [h["label"] for h in _LORA_HARDWARE]
-        choice = self._prompt(
+        hw = self._hw_autopick(_LORA_HARDWARE, "LoRa radio")
+        if hw is None:
+            labels = [h["label"] for h in _LORA_HARDWARE]
+            choice = self._prompt(
             "Select the LoRa testing hardware in use. Options 1-2 are LoRa32 boards "
             "flashed with single-channel-sniffer firmware (decoded frames over USB "
             "serial); option 3 is an SDR (rtl_433 ISM survey + URH raw IQ capture).\n"
@@ -17640,7 +17716,9 @@ class LoRaModule(BaseModule):
             options=labels + ["Skip LoRa testing"],
             prompt_type="choice", skippable=True)
 
-        hw = next((h for h in _LORA_HARDWARE if h["label"] == choice), None)
+            hw = next((h for h in _LORA_HARDWARE if h["label"] == choice), None)
+        else:
+            choice = hw["label"]
         if hw is None or (choice or "").lower().startswith("skip"):
             self._f(self.T_SKIPPED,
                     "No SDR or LoRa radio was selected for this instance, so LoRa / "

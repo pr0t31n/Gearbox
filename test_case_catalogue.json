@@ -3029,6 +3029,30 @@
           "result": ""
         }
       ]
+    },
+    {
+      "name": "IEEE 11073 SDC / DPWS Medical Device",
+      "test_cases": [
+        {
+          "title": "SDC/DPWS Medical-Device Discovery & Unauthenticated BICEPS Check",
+          "testing_tools": [
+            "Sdc11073Module",
+            "WS-Discovery",
+            "urllib"
+          ],
+          "finding_mapping": [
+            "GB-MED-SDC-001",
+            "GB-MED-SDC-002"
+          ],
+          "methodology": [
+            "Send a read-only WS-Discovery Probe (DPWS) on the test segment and collect ProbeMatch replies.",
+            "Identify SDC / MDPWS / BICEPS (ISO/IEEE 11073-20701) medical devices by their advertised Types and service addresses (XAddrs).",
+            "Best-effort fetch each device's metadata to determine whether the BICEPS interface answers without authentication; never issue Set/control operations.",
+            "Raise High on an unauthenticated BICEPS interface, Medium on an SDC device discovered but not unauthenticated."
+          ],
+          "result": ""
+        }
+      ]
     }
   ]
 }

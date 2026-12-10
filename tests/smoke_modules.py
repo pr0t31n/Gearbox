@@ -325,6 +325,26 @@ def cycle7_nac():
     check("nac: no request-identity when quiet", q["request_identity_seen"] is False)
     check("nac: empty -> no eapol", gbx._eapol_summary("")["eapol_seen"] is False)
 
+def cycle8_sdc():
+    print("\n== Cycle 8: IEEE 11073 SDC WS-Discovery ProbeMatch parser ==")
+    sdc_xml = (
+        '<s:Envelope xmlns:s="..." xmlns:d="...discovery"><s:Body>'
+        '<d:ProbeMatches><d:ProbeMatch>'
+        '<d:Types>dpws:Device sdc:MedicalDevice</d:Types>'
+        '<d:XAddrs>https://10.0.0.50:443/sdc http://10.0.0.50:8080/x</d:XAddrs>'
+        '</d:ProbeMatch></d:ProbeMatches></s:Body></s:Envelope>')
+    r = gbx._sdc_parse_probematch(sdc_xml)
+    check("sdc: one ProbeMatch parsed", len(r) == 1)
+    check("sdc: is_sdc True (MedicalDevice)", r[0]["is_sdc"] is True)
+    check("sdc: xaddrs extracted (2 http urls)", len(r[0]["xaddrs"]) == 2)
+    check("sdc: https xaddr present", any(u.startswith("https") for u in r[0]["xaddrs"]))
+    printer_xml = (
+        '<d:ProbeMatches><d:ProbeMatch><d:Types>wprt:PrintDeviceType</d:Types>'
+        '<d:XAddrs>http://10.0.0.9:80/print</d:XAddrs></d:ProbeMatch></d:ProbeMatches>')
+    p = gbx._sdc_parse_probematch(printer_xml)
+    check("sdc: non-medical DPWS not flagged SDC", p and p[0]["is_sdc"] is False)
+    check("sdc: empty xml -> []", gbx._sdc_parse_probematch("") == [])
+
 if __name__ == "__main__":
     cycle0_predicates()
     cycle0_fhir_live()
@@ -337,6 +357,7 @@ if __name__ == "__main__":
     cycle5_firmware()
     cycle6_poct_tcp()
     cycle7_nac()
+    cycle8_sdc()
     print(f"\n==== SMOKE RESULT: {len(PASS)} passed, {len(FAIL)} failed ====")
     if FAIL:
         print("FAILURES:", FAIL); sys.exit(1)

@@ -512,7 +512,7 @@ INTERFACE_MODULES: dict[str, list[str]] = {
     "Ethernet":     ["Photo", "EthernetIface", "Ethtool", "ConfigDiscovery",
                      "TrafficCollector", "DhcpServer", "NmapLive", "NacAssess", "Nessus", "Responder",
                      "NmapPort", "BannerGrab", "Web", "Nuclei", "SSL", "SSH", "FTP", "SMB", "NFS",
-                     "Dicom", "Hl7Mllp", "Fhir", "PoctTcp",
+                     "Dicom", "Hl7Mllp", "Fhir", "PoctTcp", "Sdc11073",
                      "EthernetCleanup"],
     "USB":          ["Photo", "UsbPower", "Keyboard", "KeyCombos", "Mouse", "BashBunny",
                      "UsbMassStorage", "UsbEthernetAdapter", "UsbMitm"],
@@ -11332,6 +11332,164 @@ class Hl7MllpModule(BaseModule):
             self._mark_error(str(e))
 
 
+def _sdc_parse_probematch(xml: str) -> list:
+    """Parse WS-Discovery ProbeMatch XML into
+    [{xaddrs:[...], types:str, is_sdc:bool}]. Pure/testable.
+    SDC = ISO/IEEE 11073-20701 Service-oriented Device Connectivity (BICEPS/MDPWS)."""
+    import re
+    out = []
+    blocks = re.findall(r"<[^>]*ProbeMatch\b.*?</[^>]*ProbeMatch\s*>", xml or "", re.S | re.I)
+    for block in blocks:
+        mt = re.search(r"<[^>]*Types[^>]*>(.*?)</[^>]*Types>", block, re.S | re.I)
+        types = re.sub(r"\s+", " ", mt.group(1)).strip() if mt else ""
+        mx = re.search(r"<[^>]*XAddrs[^>]*>(.*?)</[^>]*XAddrs>", block, re.S | re.I)
+        xa = re.sub(r"\s+", " ", mx.group(1)).strip() if mx else ""
+        xaddrs = [u for u in xa.split() if u.startswith("http")]
+        is_sdc = bool(re.search(r"sdc|mdpws|biceps|MedicalDevice|11073", block, re.I))
+        if types or xaddrs:
+            out.append({"xaddrs": xaddrs, "types": types, "is_sdc": is_sdc})
+    return out
+
+
+class Sdc11073Module(BaseModule):
+    """
+    ISO/IEEE 11073-20701 SDC (Service-oriented Device Connectivity) discovery.
+
+    Sends a WS-Discovery Probe (DPWS) on the test segment and inspects
+    ProbeMatch replies for SDC / MDPWS / BICEPS medical devices, then best-effort
+    fetches each device's metadata to see whether the BICEPS interface answers
+    without authentication (read of live clinical data / device control surface).
+    Read-only discovery; no Set operations are ever issued.
+    """
+    name            = "Sdc11073"
+    description     = "IEEE 11073 SDC/DPWS medical-device discovery (WS-Discovery) + unauth BICEPS check"
+    concurrent_safe = True
+    _WSD_ADDR = ("239.255.255.250", 3702)
+
+    def run(self) -> None:
+        self._mark_running()
+        try:
+            import socket as _sock, uuid as _uuid
+            out_dir = self.ctx.instance_dir / "Sdc11073"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            probe = (
+                '<?xml version="1.0" encoding="utf-8"?>'
+                '<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" '
+                'xmlns:a="http://schemas.xmlsoap.org/ws/2004/08/addressing" '
+                'xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery">'
+                '<s:Header>'
+                '<a:Action>http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</a:Action>'
+                f'<a:MessageID>urn:uuid:{_uuid.uuid4()}</a:MessageID>'
+                '<a:To>urn:schemas-xmlsoap-org:ws:2005:04:discovery</a:To>'
+                '</s:Header><s:Body><d:Probe/></s:Body></s:Envelope>').encode("utf-8")
+            responses = []
+            try:
+                s = _sock.socket(_sock.AF_INET, _sock.SOCK_DGRAM, _sock.IPPROTO_UDP)
+                s.setsockopt(_sock.SOL_SOCKET, _sock.SO_REUSEADDR, 1)
+                s.setsockopt(_sock.IPPROTO_IP, _sock.IP_MULTICAST_TTL, 2)
+                s.settimeout(1.5)
+                s.sendto(probe, self._WSD_ADDR)
+                import time as _t
+                end = _t.monotonic() + 6
+                while _t.monotonic() < end:
+                    try:
+                        data, addr = s.recvfrom(65535)
+                    except _sock.timeout:
+                        break
+                    responses.append((addr[0], data.decode("utf-8", "replace")))
+                s.close()
+            except Exception as exc:
+                self.ctx.logger.warn(f"WS-Discovery probe failed: {exc}", tool="sdc")
+
+            raw_file = out_dir / f"{self.ctx.file_prefix}_wsdiscovery.xml"
+            raw_file.write_text(
+                "\n\n".join(f"<!-- from {ip} -->\n{xml}" for ip, xml in responses)
+                or "No WS-Discovery responses.\n", encoding="utf-8")
+
+            devices = []
+            for ip, xml in responses:
+                for d in _sdc_parse_probematch(xml):
+                    d["ip"] = ip
+                    devices.append(d)
+            sdc_devs = [d for d in devices if d["is_sdc"]]
+            self._observe(
+                title=f"WS-Discovery / DPWS Scan — {self.ctx.instance_key}",
+                description=(f"{len(responses)} WS-Discovery response(s); "
+                             f"{len(devices)} DPWS device(s), {len(sdc_devs)} SDC/BICEPS medical."),
+                tool="sdc", output_file=str(raw_file),
+                output_text=(raw_file.read_text()[:1200]), risk="Informational")
+
+            if not devices:
+                self._mark_connected_photo_na("SDC/DPWS runs over the network — no tool connected")
+                self._mark_na_complete("Sdc11073")
+                return
+
+            confirmed = 0
+            for d in sdc_devs:
+                # Best-effort unauthenticated metadata (WS-Transfer Get) on the XAddr.
+                unauth = False
+                body = ""
+                for url in d["xaddrs"][:2]:
+                    try:
+                        import urllib.request as _u, ssl as _ssl
+                        ctxs = _ssl.create_default_context()
+                        ctxs.check_hostname = False
+                        ctxs.verify_mode = _ssl.CERT_NONE
+                        req = _u.Request(url, method="GET")
+                        with _u.urlopen(req, timeout=6, context=ctxs) as r:
+                            body = r.read(8192).decode("utf-8", "replace")
+                        if r.status < 400:
+                            unauth = True
+                            break
+                    except Exception:
+                        continue
+                sip = d["ip"].replace(".", "_")
+                ev = out_dir / f"{sip}_sdc.txt"
+                ev.write_text(
+                    f"SDC device at {d['ip']}\nTypes: {d['types']}\n"
+                    f"XAddrs: {', '.join(d['xaddrs'])}\n"
+                    f"metadata GET unauthenticated: {unauth}\n\n{body[:2000]}\n",
+                    encoding="utf-8")
+                confirmed += 1
+                if unauth:
+                    self.ctx.findings.create(
+                        ctx=self.ctx,
+                        title=f"IEEE 11073 SDC Medical Device Exposes Unauthenticated BICEPS Interface — {d['ip']}",
+                        description=(
+                            "An ISO/IEEE 11073-20701 SDC medical device was discovered via "
+                            "WS-Discovery and answered a metadata request without authentication. "
+                            "An unauthenticated SDC/BICEPS interface lets any host on the segment "
+                            "read the live Medical Device Information Base (patient metrics, alarms) "
+                            "via GetMdib/subscriptions and, where a SetService is exposed, issue "
+                            "device-control operations. Require TLS with mutual authentication on "
+                            "the SDC transport (per 11073-20701 security), restrict discovery to the "
+                            "device network, and disable remote-control services not in use. NOTE: "
+                            "any Set/control operation must stay manual and separately authorised."),
+                        tool="sdc", raw_output=ev.read_text()[:2000],
+                        source_type="primary", force_risk="High",
+                        ip=d["ip"], port="", output_file=str(ev))
+                else:
+                    self.ctx.findings.create(
+                        ctx=self.ctx,
+                        title=f"IEEE 11073 SDC/DPWS Medical Device Discovered — {d['ip']}",
+                        description=(
+                            "An SDC/DPWS medical device advertised itself on the segment via "
+                            "WS-Discovery (Types: " + (d["types"][:200] or "n/a") + "). Its "
+                            "metadata endpoint did not answer unauthenticated, but its presence "
+                            "and service addresses expand the clinical attack surface. Confirm the "
+                            "SDC transport enforces TLS mutual auth and restrict device discovery "
+                            "to the medical-device network."),
+                        tool="sdc", raw_output=ev.read_text()[:2000],
+                        source_type="primary", force_risk="Medium",
+                        ip=d["ip"], port="", output_file=str(ev))
+            self._mark_connected_photo_na("SDC/DPWS runs over the network — no tool connected")
+            self._mark_complete(
+                f"SDC: {len(sdc_devs)} SDC device(s) of {len(devices)} DPWS, {confirmed} reported")
+        except Exception as e:
+            self.ctx.logger.error(f"SDC module failed: {e}", exc=e, tool="sdc")
+            self._mark_error(str(e))
+
+
 class PoctTcpModule(BaseModule):
     name            = "PoctTcp"
     description     = "Networked lab analyzer ASTM/LIS-over-TCP link: cleartext + PHI check (read-only)"
@@ -21872,6 +22030,7 @@ _MODULE_REGISTRY: dict[str, type] = {
     "Hl7Mllp":          Hl7MllpModule,
     "Fhir":             FhirModule,
     "PoctTcp":          PoctTcpModule,
+    "Sdc11073":         Sdc11073Module,
     "NacAssess":        NacAssessModule,
     "UsbPower":         UsbPowerModule,
     "Keyboard":         KeyboardModule,
@@ -22011,7 +22170,7 @@ class InstanceOrchestrator:
         sequential_pre  = ["Photo", "EthernetIface", "Ethtool", "ConfigDiscovery",
                            "TrafficCollector", "DhcpServer"]
         phase2_concurrent = ["BannerGrab", "Web", "Nuclei", "SSL", "SSH", "FTP", "SMB", "NFS",
-                             "Dicom", "Hl7Mllp", "Fhir", "PoctTcp"]
+                             "Dicom", "Hl7Mllp", "Fhir", "PoctTcp", "Sdc11073"]
 
         # Register ctx so _ethernet_shutdown_cleanup() can reach Responder/Nessus
         # if a SIGINT, SIGTERM, or "Cancel" fires mid-assessment.

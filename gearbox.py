@@ -5447,6 +5447,103 @@ class BaseModule:
                 f"the operator to choose.", tool=self.name)
         return None
 
+    # ── Tool-variant selection (guided + auto): pick which tool runs this test ──
+    def _attached_signatures(self, kinds) -> list:
+        """HW_SIGNATURES keys of the given kind(s) currently attached by USB, in
+        table order (deduped)."""
+        if isinstance(kinds, str):
+            kinds = {kinds}
+        try:
+            usb = _usb_inventory()
+        except Exception as e:
+            _hwwarn("tool-select", "usb inventory failed", e)
+            return []
+        out = []
+        for m in _match_usb_signatures(usb, kinds=set(kinds)):
+            if m["key"] not in out:
+                out.append(m["key"])
+        return out
+
+    def _resolve_tool_key(self, kinds, desc=None, *, label: str = None):
+        """Decide WHICH attached tool to use for `kinds`, returning its HW_SIGNATURES
+        key. Exactly one attached -> auto-pick + announce (operator may override);
+        several attached -> PROMPT the operator to choose ('use the tool you have or
+        want'); none attached -> the descriptor's own key if any, else None (caller
+        falls back to its candidate list / goes fully guided)."""
+        attached = self._attached_signatures(kinds)
+        action, val = _tool_decision(attached, desc.get("key") if desc else None)
+        if action == "desc":
+            return val
+        if action == "auto":
+            self.ctx.logger.info(
+                f"Auto-selected {label or 'tool'}: {HW_SIGNATURES[val]['name']} "
+                f"(the only compatible tool attached) — operator may override.",
+                tool=self.name)
+            return val
+        if action == "prompt":
+            names = [HW_SIGNATURES[k]["name"] for k in val]
+            ans = self._prompt(
+                f"Multiple {label or 'compatible'} tools are attached — which will "
+                f"you use for this test?", options=names, prompt_type="choice")
+            pick = (ans or "").strip()
+            for k in val:
+                if HW_SIGNATURES[k]["name"] == pick or pick == k:
+                    return k
+            return val[0]
+        return None
+
+    def _tool_variants_for(self, tc_ids, *, signature=None) -> list:
+        """Tool variants (deduped by tool name) for the given KB test-case IDs, from
+        the KB-generated data. With signature=, return only the matching variant(s)."""
+        out, seen = [], set()
+        for tc in (tc_ids or []):
+            for v in TOOL_VARIANTS.get(tc, []):
+                if signature is not None and v.get("signature") != signature:
+                    continue
+                name = v.get("tool")
+                if name and name not in seen:
+                    seen.add(name)
+                    out.append(v)
+        return out
+
+    def _present_tool_procedure(self, variant, out_dir, *, title_prefix: str = "") -> None:
+        """Record the chosen tool's per-tool procedure as an Informational observation
+        (operator reference). Gearbox auto-runs the automatable read-only steps; the
+        transmit/gated steps stay operator-guided. No-op with no variant (the General
+        procedure stands in, exactly as the master-plan docs fall back)."""
+        if not variant:
+            return
+        lines = [f"Tool: {variant.get('tool','')}"]
+        if variant.get("applicability"):
+            lines.append(f"Applicability: {variant['applicability']}")
+        if variant.get("connection"):
+            lines.append(f"Setup / wiring: {variant['connection']}")
+        if variant.get("commands"):
+            lines.append("Commands:")
+            lines += [f"  {c}" for c in variant["commands"]]
+        if variant.get("caveats"):
+            lines.append(f"Caveats: {variant['caveats']}")
+        text = "\n".join(lines)
+        fpath = ""
+        try:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            slug = re.sub(r"[^a-z0-9]+", "_",
+                          (variant.get("tool") or "tool").lower()).strip("_")
+            fp = out_dir / f"tool_procedure_{slug}.txt"
+            fp.write_text(text + "\n", encoding="utf-8")
+            fpath = str(fp)
+        except Exception as e:
+            _hwwarn("tool-select", "could not write tool procedure", e)
+        self._observe(
+            title=(f"{title_prefix}Tool-specific procedure — {variant.get('tool','')} "
+                   f"— {self.ctx.instance_key}"),
+            description=("Per-tool procedure for the selected/attached tool, from the "
+                         "device-testing KB (tool_variants). Automatable read-only steps "
+                         "are run by Gearbox; transmit/gated steps remain operator-guided."
+                         "\n\n" + text),
+            tool=variant.get("tool", ""), output_file=fpath,
+            output_text=text[:1500], risk="Informational")
+
     def _eth_capture_ready(self, iface: str, *, require_carrier: bool = True,
                            photo_subject: str = "", wait_s: int = 120) -> None:
         """Prepare an Ethernet capture interface detect-first (v1.23).
@@ -19889,6 +19986,58 @@ class HardwareWatcher:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
+#  Tool-variant data + detected-tool command maps (guided + auto tool selection)
+#  The engine's single runtime source for "which tool can run this test, and how".
+#  Generated from the device-testing KB -> gearbox_tool_variants.json (do NOT
+#  hand-edit; regenerate via scratchpad/gen_tool_variants_data.py).
+# ═══════════════════════════════════════════════════════════════════════════
+
+# Detected HW_SIGNATURES key -> the ONE targeted config/programmer to try FIRST.
+# The brute-force candidate list remains the fallback, so behaviour never regresses
+# when detection is ambiguous or the file is absent — a detected probe just drives
+# the command instead of iterating every candidate.
+DETECTED_TOOL_CFG: dict = {
+    "jtag": {"jlink": "interface/jlink.cfg", "stlink": "interface/stlink.cfg",
+             "ft2232": "interface/ftdi/olimex-arm-usb-tiny-h.cfg",
+             "buspirate": "interface/buspirate.cfg"},
+    "spi":  {"ch341a": "ch341a_spi", "ft2232": "ft2232_spi", "buspirate": "buspirate_spi"},
+}
+
+def _load_tool_variants() -> tuple:
+    """Load the KB-generated tool-variant data (per-test tool list + guided
+    procedures + HW signatures). Returns ({tc_id:[variant,...]},
+    {interface:[tc_id,...]}), or ({}, {}) if the file is absent — in which case the
+    guided/auto tool-selection features degrade gracefully to the prior behaviour."""
+    try:
+        p = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                         "gearbox_tool_variants.json")
+        d = json.load(open(p, encoding="utf-8"))
+        return d.get("variants", {}) or {}, d.get("by_interface", {}) or {}
+    except FileNotFoundError:
+        return {}, {}
+    except Exception as e:
+        _hwwarn("tool-variants", "could not load gearbox_tool_variants.json", e)
+        return {}, {}
+
+TOOL_VARIANTS, TOOL_VARIANTS_BY_INTERFACE = _load_tool_variants()
+
+
+def _tool_decision(attached: list, desc_key=None) -> tuple:
+    """Pure tool-selection decision (unit-testable; no hardware/prompt).
+      ('desc', key)    -> use the descriptor's key (already pinned, <=1 attached)
+      ('auto', key)    -> exactly one compatible tool attached; auto-pick it
+      ('prompt', keys) -> several attached; the operator must choose
+      ('none', None)   -> nothing to go on (caller falls back / goes guided)"""
+    if desc_key and len(attached) <= 1:
+        return ("desc", desc_key)
+    if len(attached) == 1:
+        return ("auto", attached[0])
+    if len(attached) > 1:
+        return ("prompt", list(attached))
+    return ("desc", desc_key) if desc_key else ("none", None)
+
+
+# ═══════════════════════════════════════════════════════════════════════════
 #  Integrated SERIAL detection  (RS-232 / RS-422 / RS-485)
 #  Hardened from pr0t31n/DB9-Tools serial_detect.py for in-process use.
 # ═══════════════════════════════════════════════════════════════════════════
@@ -21834,10 +21983,32 @@ class JtagDetectModule(BaseModule):
             # Pi-GPIO fallback cfg when running on a Pi with no USB probe.
             # ST-Link V2 is tried first (openocd interface/stlink.cfg); Bus Pirate
             # and J-Link/Olimex follow.
-            interface_scripts = ([str(pi_cfg)] if pi_cfg else
-                                 ["interface/stlink.cfg", "interface/jlink.cfg",
-                                  "interface/buspirate.cfg",
-                                  "interface/ftdi/olimex-arm-usb-tiny-h.cfg"])
+            _jtag_base = ["interface/stlink.cfg", "interface/jlink.cfg",
+                          "interface/buspirate.cfg",
+                          "interface/ftdi/olimex-arm-usb-tiny-h.cfg"]
+            # Use the DETECTED/chosen probe to try its config FIRST (then the rest as
+            # fallback). If several probes are attached, _resolve_tool_key prompts the
+            # operator to pick the one they want to use.
+            _jtag_key = self._resolve_tool_key({"jtag"}, desc,
+                                               label="JTAG/SWD probe") if desc else None
+            _jtag_targeted = DETECTED_TOOL_CFG["jtag"].get(_jtag_key) if _jtag_key else None
+            if pi_cfg:
+                interface_scripts = [str(pi_cfg)]
+            elif _jtag_targeted:
+                interface_scripts = [_jtag_targeted] + [c for c in _jtag_base
+                                                        if c != _jtag_targeted]
+                self.ctx.logger.info(
+                    f"Using detected probe "
+                    f"{HW_SIGNATURES.get(_jtag_key, {}).get('name', _jtag_key)} — trying "
+                    f"{_jtag_targeted} first, then the remaining pinouts as fallback.",
+                    tool=self.name)
+                # Surface the operator-facing per-tool procedure for the detected probe.
+                self._present_tool_procedure(
+                    (self._tool_variants_for(["TC-157", "TC-060", "TC-156", "TC-158"],
+                                             signature=_jtag_key) or [None])[0],
+                    out_dir, title_prefix="JTAG — ")
+            else:
+                interface_scripts = _jtag_base
             timeout = _gb_resolve_timeout("openocd", 3 * 3600)
             working_iface = None
             for iface in interface_scripts:
@@ -22009,6 +22180,20 @@ class SpiFlashDumpModule(BaseModule):
                 programmers.insert(1, f"buspirate_spi:dev={_bp_port}")
             else:
                 programmers.insert(1, "buspirate_spi")
+            # Use the DETECTED/chosen programmer first (brute-force list stays as the
+            # fallback). Several attached -> _resolve_tool_key prompts the operator.
+            _spi_key = self._resolve_tool_key({"spi", "jtag"}, desc,
+                                              label="SPI programmer") if desc else None
+            _spi_prog = DETECTED_TOOL_CFG["spi"].get(_spi_key) if _spi_key else None
+            if _spi_prog == "buspirate_spi" and _bp_port:
+                _spi_prog = f"buspirate_spi:dev={_bp_port}"
+            if _spi_prog:
+                programmers = [_spi_prog] + [p for p in programmers
+                                             if p.split(":")[0] != _spi_prog.split(":")[0]]
+                self.ctx.logger.info(
+                    f"Using detected programmer "
+                    f"{HW_SIGNATURES.get(_spi_key, {}).get('name', _spi_key)} — trying "
+                    f"{_spi_prog} first, then the rest as fallback.", tool=self.name)
             timeout = _gb_resolve_timeout("flashrom", 4 * 3600)
             for prog in programmers:
                 slug = re.sub(r"[^A-Za-z0-9]+", "_", prog).strip("_")

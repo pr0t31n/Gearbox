@@ -1,0 +1,4303 @@
+{
+ "_about": "Generated from the device-testing KB. The single runtime source for Gearbox per-test tool selection + guided procedures. Do not hand-edit — regenerate via scratchpad/gen_tool_variants_data.py.",
+ "generated": "2026-12-10 22:24",
+ "kb_version": "1.27.0",
+ "variants": {
+  "TC-008": [
+   {
+    "tool": "nmap",
+    "signature": null,
+    "applicability": "Service discovery across the target.",
+    "connection": "On-segment.",
+    "commands": [
+     "nmap -sn <subnet>   # host discovery",
+     "nmap -sS -sV -p- -oA disc <ip>"
+    ],
+    "caveats": "Baseline. Slow the rate for fragile devices.",
+    "auto": false
+   },
+   {
+    "tool": "Scattershot3 (ss3) — pr0t31n",
+    "signature": null,
+    "applicability": "Automated discovery + enumeration pipeline.",
+    "connection": "On-segment, scoped.",
+    "commands": [
+     "# ss3 host-discovery + nmap stage; disable offensive phases for pure discovery"
+    ],
+    "caveats": "GATED offensive phases ON by default — scope to discovery. See scattershot3 skill.",
+    "auto": false
+   },
+   {
+    "tool": "masscan",
+    "signature": null,
+    "applicability": "Fast port sweep of large ranges.",
+    "connection": "On-segment.",
+    "commands": [
+     "masscan <subnet> -p1-65535 --rate 1000 -oL masscan.txt"
+    ],
+    "caveats": "Rate-limit hard near embedded/medical gear; masscan is easy to overrun a fragile device with.",
+    "auto": false
+   }
+  ],
+  "TC-009": [
+   {
+    "tool": "Nessus / OpenVAS",
+    "signature": null,
+    "applicability": "Full vulnerability scan.",
+    "connection": "Scanner on-segment.",
+    "commands": [
+     "# Basic Network Scan / Full and fast"
+    ],
+    "caveats": "Use a safe policy for medical devices; throttle.",
+    "auto": false
+   },
+   {
+    "tool": "nmap + nuclei",
+    "signature": null,
+    "applicability": "Scriptable vuln checks.",
+    "connection": "On-segment.",
+    "commands": [
+     "nmap --script vuln <ip>",
+     "nuclei -u http://<ip>"
+    ],
+    "caveats": "nuclei for web/service CVEs; mind fragile targets.",
+    "auto": false
+   }
+  ],
+  "TC-010": [
+   {
+    "tool": "nmap (VNC)",
+    "signature": null,
+    "applicability": "Detect VNC exposure + auth type.",
+    "connection": "On-segment.",
+    "commands": [
+     "nmap -p 5900-5906 --script vnc-info,realvnc-auth-bypass <ip>"
+    ],
+    "caveats": "realvnc-auth-bypass checks CVE-2006-2369; read-only.",
+    "auto": false
+   }
+  ],
+  "TC-011": [
+   {
+    "tool": "Wireshark / tcpdump",
+    "signature": null,
+    "applicability": "Assess VNC session confidentiality (cleartext RFB).",
+    "connection": "MITM/SPAN position or local capture.",
+    "commands": [
+     "tcpdump -i eth0 -w vnc.pcap port 5900",
+     "# Wireshark: follow RFB; unencrypted framebuffer = confidentiality finding"
+    ],
+    "caveats": "Read-only. VNC without a TLS/SSH tunnel leaks the screen.",
+    "auto": false
+   }
+  ],
+  "TC-012": [
+   {
+    "tool": "enum4linux-ng + smbclient",
+    "signature": null,
+    "applicability": "SMB exposure + share/null-session enumeration.",
+    "connection": "On-segment.",
+    "commands": [
+     "enum4linux-ng -A <ip>",
+     "smbclient -L //<ip> -N   # null session",
+     "nmap --script smb-enum-shares,smb-security-mode <ip>"
+    ],
+    "caveats": "Read-only enumeration. Null-session success + SMBv1 are findings.",
+    "auto": false
+   }
+  ],
+  "TC-013": [
+   {
+    "tool": "nmap + evil-winrm/impacket",
+    "signature": null,
+    "applicability": "WinRM/RPC exposure.",
+    "connection": "On-segment.",
+    "commands": [
+     "nmap -p 5985,5986,135 --script rpc-grind,msrpc-enum <ip>",
+     "# with creds: evil-winrm -i <ip> -u <u> -p <p>   (authorized)"
+    ],
+    "caveats": "Enumeration read-only; any authenticated access needs engagement creds + authorization.",
+    "auto": false
+   }
+  ],
+  "TC-014": [
+   {
+    "tool": "nikto + nmap http",
+    "signature": null,
+    "applicability": "Legacy web / VNC-viewer exposure.",
+    "connection": "On-segment.",
+    "commands": [
+     "nmap -p80,443,8080 --script http-title,http-enum <ip>",
+     "nikto -h http://<ip>"
+    ],
+    "caveats": "Read-only. Flags legacy/EOL web front-ends.",
+    "auto": false
+   }
+  ],
+  "TC-015": [
+   {
+    "tool": "hydra (VNC)",
+    "signature": null,
+    "applicability": "VNC credential testing.",
+    "connection": "On-segment.",
+    "commands": [
+     "hydra -P passlist.txt vnc://<ip>"
+    ],
+    "caveats": "GATED. Account-lockout + fragile-device risk; small, authorized wordlist only.",
+    "auto": false
+   }
+  ],
+  "TC-016": [
+   {
+    "tool": "NetExec (nxc/crackmapexec)",
+    "signature": null,
+    "applicability": "SMB credential testing / spray.",
+    "connection": "On-segment.",
+    "commands": [
+     "nxc smb <ip> -u users.txt -p passlist.txt --continue-on-success",
+     "nxc smb <ip> -u <u> -p <p> --shares"
+    ],
+    "caveats": "GATED. Spraying risks lockouts — throttle + authorize. Vault (pr0t31n) is the orchestrated path.",
+    "auto": false
+   },
+   {
+    "tool": "Vault — pr0t31n",
+    "signature": null,
+    "applicability": "Orchestrated AD/SMB credential validation + post-ex.",
+    "connection": "On-segment, creds in scope.",
+    "commands": [
+     "# Vault runs secretsdump/Kerberoast/spray — with --modules all it runs EVERYTHING with no prompt"
+    ],
+    "caveats": "GATED / CRITICAL. Vault's default spray can lock accounts — scope modules explicitly. See the vault skill.",
+    "auto": false
+   }
+  ],
+  "TC-017": [
+   {
+    "tool": "Manual kiosk-escape techniques",
+    "signature": null,
+    "applicability": "Local session / kiosk escape behaviour.",
+    "connection": "At the device console.",
+    "commands": [
+     "# try: dialog/file-open paths to a shell, keyboard shortcuts, URI handlers, help->browse, right-click, task-switch"
+    ],
+    "caveats": "Read-biased exploration; document each escape. Authorized physical access only.",
+    "auto": false
+   }
+  ],
+  "TC-022": [
+   {
+    "tool": "USB Rubber Ducky",
+    "signature": null,
+    "applicability": "HID keystroke injection while the device is logged out / at a lock screen.",
+    "connection": "Plug into a device USB port; the Ducky enumerates as a keyboard.",
+    "commands": [
+     "# payload.txt (DuckyScript), compiled to inject.bin:",
+     "DELAY 1000",
+     "GUI r",
+     "STRING powershell -w hidden -c \"...\"",
+     "ENTER"
+    ],
+    "caveats": "GATED. Tests whether the port accepts HID at the lock screen (it should do little when locked). Authorized, non-clinical only.",
+    "auto": false
+   },
+   {
+    "tool": "O.MG Cable",
+    "signature": null,
+    "applicability": "Covert HID injection from a normal-looking cable + Wi-Fi C2.",
+    "connection": "Plug the O.MG cable into the target port; drive it from its Wi-Fi web UI.",
+    "commands": [
+     "# O.MG web UI: write/run a DuckyScript payload over Wi-Fi"
+    ],
+    "caveats": "GATED. Looks like a charging cable — only in authorized physical-access tests.",
+    "auto": false
+   },
+   {
+    "tool": "Flipper Zero (BadUSB)",
+    "signature": null,
+    "applicability": "HID injection from the Flipper.",
+    "connection": "USB-C to the target port; BadUSB app.",
+    "commands": [
+     "# Flipper UI: Bad USB -> select a .txt DuckyScript -> Run"
+    ],
+    "caveats": "GATED. Same DuckyScript format; convenient field tool.",
+    "auto": false
+   }
+  ],
+  "TC-023": [
+   {
+    "tool": "Bash Bunny",
+    "signature": null,
+    "applicability": "Multi-vector HID + exfil during an ACTIVE logged-in session.",
+    "connection": "Plug into the port; arming switch selects the payload.",
+    "commands": [
+     "# payload.txt: ATTACKMODE HID STORAGE",
+     "# QUACK a shell, drop + run a collector, copy loot to the Bunny's STORAGE"
+    ],
+    "caveats": "GATED. An active session has the user's privileges — high impact. Authorized bench/engagement only, never a clinical workstation in use.",
+    "auto": false
+   },
+   {
+    "tool": "USB Rubber Ducky / O.MG",
+    "signature": null,
+    "applicability": "Pure keystroke injection into the active session.",
+    "connection": "Plug in; enumerates as keyboard.",
+    "commands": [
+     "# DuckyScript to open a shell + run a one-liner in the user context"
+    ],
+    "caveats": "GATED. Watch for on-screen artifacts; active-session injection is visible to the user.",
+    "auto": false
+   }
+  ],
+  "TC-024": [
+   {
+    "tool": "Bash Bunny / Rubber Ducky (boot-timed)",
+    "signature": null,
+    "applicability": "Interact during boot / firmware (BIOS) stage via timed HID or boot media.",
+    "connection": "Plug in before power-on; long DELAY before keystrokes.",
+    "commands": [
+     "# DuckyScript: DELAY 8000 (reach BIOS/boot) then F12/ESC to open the boot menu"
+    ],
+    "caveats": "GATED. Tests boot-menu/USB-boot lockdown. Timing is device-specific; capture the boot sequence first.",
+    "auto": false
+   },
+   {
+    "tool": "Bootable USB (Ventoy/Linux)",
+    "signature": null,
+    "applicability": "Attempt USB boot to an external OS.",
+    "connection": "Flash Ventoy + a live ISO; set as boot device.",
+    "commands": [
+     "# observe: does the device boot external media? (should be disabled + BIOS password-protected)"
+    ],
+    "caveats": "GATED. A device that boots arbitrary USB media = finding. Authorized only.",
+    "auto": false
+   }
+  ],
+  "TC-025": [
+   {
+    "tool": "Bash Bunny (ECM/RNDIS NIC) + Responder",
+    "signature": null,
+    "applicability": "Present a rogue USB network interface + capture/relay credentials.",
+    "connection": "ATTACKMODE RNDIS_ETHERNET / ECM_ETHERNET; the host may auto-route over it.",
+    "commands": [
+     "# Bunny QuickCreds-style: dnsmasq + Responder on the Bunny's usb0",
+     "responder -I usb0 -wv"
+    ],
+    "caveats": "GATED. The classic 'USB NIC becomes default gateway' cred-capture. Authorized; a host that ignores an unsolicited USB NIC is the pass.",
+    "auto": false
+   },
+   {
+    "tool": "usbmon + Wireshark",
+    "signature": null,
+    "applicability": "Passively observe what the USB network interface exposes.",
+    "connection": "Linux analysis host.",
+    "commands": [
+     "sudo modprobe usbmon",
+     "sudo wireshark -i usbmon1   # inspect the CDC/RNDIS traffic + any auto-config"
+    ],
+    "caveats": "Read-only observation of the enumerated NIC behaviour.",
+    "auto": false
+   }
+  ],
+  "TC-026": [
+   {
+    "tool": "GreatFET One + Facedancer (USBProxy)",
+    "signature": "greatfet",
+    "applicability": "In-line transparent USB MITM — proxy a real device to the host, logging/altering transfers.",
+    "connection": "Target device -> GreatFET (as host) and GreatFET (as device) -> DUT host.",
+    "commands": [
+     "python3 -m facedancer.proxy --device <vid:pid>   # USBProxy pass-through + hooks",
+     "# log/modify control + data transfers in the proxy filter"
+    ],
+    "caveats": "GATED. Active MITM of the USB bus — bench only. Needs a GreatFET (or two Facedancers) for host+device sides.",
+    "auto": false
+   },
+   {
+    "tool": "usbmon + Wireshark (observe-only)",
+    "signature": null,
+    "applicability": "Capture the real device<->host USB traffic without altering it.",
+    "connection": "Linux host between which USB enumerates.",
+    "commands": [
+     "sudo modprobe usbmon; sudo wireshark -i usbmonX"
+    ],
+    "caveats": "Passive baseline before/instead of an active proxy.",
+    "auto": false
+   }
+  ],
+  "TC-032": [
+   {
+    "tool": "FTDI FT232RL breakout",
+    "signature": null,
+    "applicability": "Preferred USB-serial adapter; genuine FTDI, stable on Linux. Auto-detected (ftdi_serial).",
+    "connection": "SET THE JUMPER TO 3.3V first (unless the console is 5V). Target TX->adapter RX, target RX->adapter TX, GND->GND. Do NOT connect VCC.",
+    "commands": [
+     "# find the device:",
+     "dmesg | tail -n5   # -> /dev/ttyUSB0",
+     "minicom -D /dev/ttyUSB0 -b 115200   # try 115200,57600,38400,9600",
+     "# or: screen /dev/ttyUSB0 115200"
+    ],
+    "caveats": "Cross TX/RX. Confirm the console voltage with a multimeter (3.3V typical, sometimes 1.8V -> needs a level shifter). Leave VCC unconnected.",
+    "auto": false
+   },
+   {
+    "tool": "CP210x (Silicon Labs) adapter",
+    "signature": "cp210x",
+    "applicability": "Common USB-serial adapter; reliable cp210x kernel driver. Auto-detected (cp210x).",
+    "connection": "Same wiring as FTDI: TX<->RX crossed, GND common, no VCC; set 3.3V.",
+    "commands": [
+     "minicom -D /dev/ttyUSB0 -b 115200"
+    ],
+    "caveats": "Some CP2102 clones are fixed-3.3V logic — verify against the target voltage.",
+    "auto": false
+   },
+   {
+    "tool": "CH340 adapter",
+    "signature": "ch340",
+    "applicability": "Cheap USB-serial; ch341 kernel driver. Auto-detected (ch340).",
+    "connection": "Same wiring; confirm the 3.3V/5V jumper or pin.",
+    "commands": [
+     "minicom -D /dev/ttyUSB0 -b 115200"
+    ],
+    "caveats": "Clone quality varies; some CH340 boards drive 5V logic by default — check before connecting a 3.3V console.",
+    "auto": false
+   },
+   {
+    "tool": "PL2303 adapter",
+    "signature": "pl2303",
+    "applicability": "Older USB-serial; pl2303 driver. Auto-detected (pl2303).",
+    "connection": "Same wiring; set 3.3V.",
+    "commands": [
+     "minicom -D /dev/ttyUSB0 -b 115200"
+    ],
+    "caveats": "Counterfeit PL2303HX chips are blocked by recent Windows drivers and flaky on Linux; prefer FTDI/CP210x if available.",
+    "auto": true
+   },
+   {
+    "tool": "Raspberry Pi 4B/5 GPIO UART",
+    "signature": null,
+    "applicability": "Manual option when you have only a Pi; also useful inline on a Pi appliance. Native 3.3V UART.",
+    "connection": "3.3V ONLY. Pi TXD=GPIO14(pin8) -> target RX, Pi RXD=GPIO15(pin10) -> target TX, GND=pin6. Enable the UART and free it from the Linux console first.",
+    "commands": [
+     "# enable UART, disable the login console on it (raspi-config / remove console=serial0 from cmdline.txt)",
+     "minicom -D /dev/serial0 -b 115200   # Pi 5/4: /dev/ttyAMA0 or /dev/serial0"
+    ],
+    "caveats": "3.3V only. Disable the Pi's own serial-console getty on that UART or it will fight your session. Pi TX->target RX (crossed).",
+    "auto": false
+   }
+  ],
+  "TC-033": [
+   {
+    "tool": "FTDI FT232RL breakout",
+    "signature": null,
+    "applicability": "Preferred USB-serial adapter; genuine FTDI, stable on Linux. Auto-detected (ftdi_serial).",
+    "connection": "SET THE JUMPER TO 3.3V first (unless the console is 5V). Target TX->adapter RX, target RX->adapter TX, GND->GND. Do NOT connect VCC.",
+    "commands": [
+     "# find the device:",
+     "dmesg | tail -n5   # -> /dev/ttyUSB0",
+     "minicom -D /dev/ttyUSB0 -b 115200   # try 115200,57600,38400,9600",
+     "# or: screen /dev/ttyUSB0 115200"
+    ],
+    "caveats": "Cross TX/RX. Confirm the console voltage with a multimeter (3.3V typical, sometimes 1.8V -> needs a level shifter). Leave VCC unconnected.",
+    "auto": false
+   },
+   {
+    "tool": "CP210x (Silicon Labs) adapter",
+    "signature": "cp210x",
+    "applicability": "Common USB-serial adapter; reliable cp210x kernel driver. Auto-detected (cp210x).",
+    "connection": "Same wiring as FTDI: TX<->RX crossed, GND common, no VCC; set 3.3V.",
+    "commands": [
+     "minicom -D /dev/ttyUSB0 -b 115200"
+    ],
+    "caveats": "Some CP2102 clones are fixed-3.3V logic — verify against the target voltage.",
+    "auto": false
+   },
+   {
+    "tool": "CH340 adapter",
+    "signature": "ch340",
+    "applicability": "Cheap USB-serial; ch341 kernel driver. Auto-detected (ch340).",
+    "connection": "Same wiring; confirm the 3.3V/5V jumper or pin.",
+    "commands": [
+     "minicom -D /dev/ttyUSB0 -b 115200"
+    ],
+    "caveats": "Clone quality varies; some CH340 boards drive 5V logic by default — check before connecting a 3.3V console.",
+    "auto": false
+   },
+   {
+    "tool": "PL2303 adapter",
+    "signature": "pl2303",
+    "applicability": "Older USB-serial; pl2303 driver. Auto-detected (pl2303).",
+    "connection": "Same wiring; set 3.3V.",
+    "commands": [
+     "minicom -D /dev/ttyUSB0 -b 115200"
+    ],
+    "caveats": "Counterfeit PL2303HX chips are blocked by recent Windows drivers and flaky on Linux; prefer FTDI/CP210x if available.",
+    "auto": true
+   },
+   {
+    "tool": "Raspberry Pi 4B/5 GPIO UART",
+    "signature": null,
+    "applicability": "Manual option when you have only a Pi; also useful inline on a Pi appliance. Native 3.3V UART.",
+    "connection": "3.3V ONLY. Pi TXD=GPIO14(pin8) -> target RX, Pi RXD=GPIO15(pin10) -> target TX, GND=pin6. Enable the UART and free it from the Linux console first.",
+    "commands": [
+     "# enable UART, disable the login console on it (raspi-config / remove console=serial0 from cmdline.txt)",
+     "minicom -D /dev/serial0 -b 115200   # Pi 5/4: /dev/ttyAMA0 or /dev/serial0"
+    ],
+    "caveats": "3.3V only. Disable the Pi's own serial-console getty on that UART or it will fight your session. Pi TX->target RX (crossed).",
+    "auto": false
+   }
+  ],
+  "TC-034": [
+   {
+    "tool": "FTDI FT232RL breakout",
+    "signature": null,
+    "applicability": "Preferred USB-serial adapter; genuine FTDI, stable on Linux. Auto-detected (ftdi_serial).",
+    "connection": "SET THE JUMPER TO 3.3V first (unless the console is 5V). Target TX->adapter RX, target RX->adapter TX, GND->GND. Do NOT connect VCC.",
+    "commands": [
+     "# find the device:",
+     "dmesg | tail -n5   # -> /dev/ttyUSB0",
+     "minicom -D /dev/ttyUSB0 -b 115200   # try 115200,57600,38400,9600",
+     "# or: screen /dev/ttyUSB0 115200"
+    ],
+    "caveats": "Cross TX/RX. Confirm the console voltage with a multimeter (3.3V typical, sometimes 1.8V -> needs a level shifter). Leave VCC unconnected.",
+    "auto": false
+   },
+   {
+    "tool": "CP210x (Silicon Labs) adapter",
+    "signature": "cp210x",
+    "applicability": "Common USB-serial adapter; reliable cp210x kernel driver. Auto-detected (cp210x).",
+    "connection": "Same wiring as FTDI: TX<->RX crossed, GND common, no VCC; set 3.3V.",
+    "commands": [
+     "minicom -D /dev/ttyUSB0 -b 115200"
+    ],
+    "caveats": "Some CP2102 clones are fixed-3.3V logic — verify against the target voltage.",
+    "auto": false
+   },
+   {
+    "tool": "CH340 adapter",
+    "signature": "ch340",
+    "applicability": "Cheap USB-serial; ch341 kernel driver. Auto-detected (ch340).",
+    "connection": "Same wiring; confirm the 3.3V/5V jumper or pin.",
+    "commands": [
+     "minicom -D /dev/ttyUSB0 -b 115200"
+    ],
+    "caveats": "Clone quality varies; some CH340 boards drive 5V logic by default — check before connecting a 3.3V console.",
+    "auto": false
+   },
+   {
+    "tool": "PL2303 adapter",
+    "signature": "pl2303",
+    "applicability": "Older USB-serial; pl2303 driver. Auto-detected (pl2303).",
+    "connection": "Same wiring; set 3.3V.",
+    "commands": [
+     "minicom -D /dev/ttyUSB0 -b 115200"
+    ],
+    "caveats": "Counterfeit PL2303HX chips are blocked by recent Windows drivers and flaky on Linux; prefer FTDI/CP210x if available.",
+    "auto": true
+   },
+   {
+    "tool": "Raspberry Pi 4B/5 GPIO UART",
+    "signature": null,
+    "applicability": "Manual option when you have only a Pi; also useful inline on a Pi appliance. Native 3.3V UART.",
+    "connection": "3.3V ONLY. Pi TXD=GPIO14(pin8) -> target RX, Pi RXD=GPIO15(pin10) -> target TX, GND=pin6. Enable the UART and free it from the Linux console first.",
+    "commands": [
+     "# enable UART, disable the login console on it (raspi-config / remove console=serial0 from cmdline.txt)",
+     "minicom -D /dev/serial0 -b 115200   # Pi 5/4: /dev/ttyAMA0 or /dev/serial0"
+    ],
+    "caveats": "3.3V only. Disable the Pi's own serial-console getty on that UART or it will fight your session. Pi TX->target RX (crossed).",
+    "auto": false
+   }
+  ],
+  "TC-035": [
+   {
+    "tool": "Scattershot3 (ss3) — pr0t31n",
+    "signature": null,
+    "applicability": "Orchestrated unauthenticated network pentest: discovery -> nmap -> nuclei -> enumeration.",
+    "connection": "On the target Ethernet segment; scope set.",
+    "commands": [
+     "# ss3 runs the pipeline; OFFENSIVE phases (Hydra/Responder/AD) are ON by scope — disable for a pure vuln scan"
+    ],
+    "caveats": "GATED. ss3's brute/poison phases are ON by default — explicitly scope to scanning for an unauth vuln scan. See the scattershot3 skill.",
+    "auto": false
+   },
+   {
+    "tool": "nmap + nuclei",
+    "signature": null,
+    "applicability": "Manual unauthenticated scan + template-based vuln checks.",
+    "connection": "On-segment.",
+    "commands": [
+     "nmap -sS -sV -p- --min-rate 1000 -oA host <ip>",
+     "nmap --script vuln <ip>",
+     "nuclei -u http://<ip> -severity medium,high,critical"
+    ],
+    "caveats": "Unauthenticated view. --script vuln is noisy; mind fragile embedded stacks.",
+    "auto": false
+   },
+   {
+    "tool": "Nessus / OpenVAS",
+    "signature": null,
+    "applicability": "Full unauthenticated vulnerability scan.",
+    "connection": "Scanner on-segment.",
+    "commands": [
+     "# Nessus: Basic Network Scan (no creds) -> report",
+     "# OpenVAS/GVM: Full and fast (no creds)"
+    ],
+    "caveats": "Throttle against embedded/medical devices — aggressive scans can crash fragile stacks (default to a safe/slow policy).",
+    "auto": false
+   }
+  ],
+  "TC-036": [
+   {
+    "tool": "Nessus (credentialed)",
+    "signature": null,
+    "applicability": "Authenticated vulnerability scan for patch/config depth.",
+    "connection": "Scanner on-segment + valid creds (SSH/SMB/WinRM).",
+    "commands": [
+     "# Nessus: add SSH/Windows credentials to the scan policy -> credentialed Basic Network Scan"
+    ],
+    "caveats": "Credentialed scans are far more accurate + lower-impact than remote checks. Use engagement-provided creds only.",
+    "auto": false
+   },
+   {
+    "tool": "OpenVAS (credentialed)",
+    "signature": null,
+    "applicability": "Authenticated GVM scan.",
+    "connection": "GVM + SSH/SMB creds.",
+    "commands": [
+     "# GVM: create credentials -> target with creds -> Full and fast"
+    ],
+    "caveats": "Same: store creds per engagement handling rules.",
+    "auto": false
+   }
+  ],
+  "TC-037": [
+   {
+    "tool": "Metasploit (validation)",
+    "signature": null,
+    "applicability": "Safely validate a scanner-reported vuln with a check/PoC.",
+    "connection": "On-segment.",
+    "commands": [
+     "msfconsole",
+     "use <module>; set RHOSTS <ip>; check   # 'check' confirms without full exploit where supported"
+    ],
+    "caveats": "GATED. Prefer 'check' / non-destructive validation. Do not run a destructive exploit on a medical/production device.",
+    "auto": false
+   },
+   {
+    "tool": "searchsploit + manual PoC",
+    "signature": null,
+    "applicability": "Map CVE -> PoC and validate by hand.",
+    "connection": "On-segment.",
+    "commands": [
+     "searchsploit <product> <version>",
+     "# run a read-only/version-confirming PoC only"
+    ],
+    "caveats": "GATED. Validation = confirm reachability/version, not cause harm.",
+    "auto": false
+   }
+  ],
+  "TC-038": [
+   {
+    "tool": "testssl.sh",
+    "signature": null,
+    "applicability": "TLS/crypto posture of network protocols.",
+    "connection": "On-segment.",
+    "commands": [
+     "testssl.sh --severity LOW https://<ip>:<port>",
+     "testssl.sh -t smtp <ip>:25   # STARTTLS protocols too"
+    ],
+    "caveats": "Read-only. Flags weak ciphers/protocols/cert issues.",
+    "auto": false
+   },
+   {
+    "tool": "nmap ssl-enum-ciphers / sslscan",
+    "signature": null,
+    "applicability": "Quick cipher/protocol enumeration.",
+    "connection": "On-segment.",
+    "commands": [
+     "nmap --script ssl-enum-ciphers -p 443 <ip>",
+     "sslscan <ip>:443"
+    ],
+    "caveats": "Read-only. Cross-check with testssl for cert/vuln depth.",
+    "auto": false
+   }
+  ],
+  "TC-039": [
+   {
+    "tool": "MAC spoof + 802.1X probe",
+    "signature": null,
+    "applicability": "Verify Ethernet security controls (NAC/802.1X) cannot be downgraded.",
+    "connection": "On the port under test.",
+    "commands": [
+     "sudo macchanger -m <allowed-mac> eth0   # test MAC-auth bypass",
+     "# 802.1X: nac_bypass / a hub-based bridge between an authed device and the switch"
+    ],
+    "caveats": "GATED. Tests NAC robustness; authorized only. Enforced 802.1X with MACsec resists this (the pass).",
+    "auto": false
+   }
+  ],
+  "TC-043": [
+   {
+    "tool": "Proxmark3 (RRG/Iceman)",
+    "signature": "proxmark3",
+    "applicability": "The reference tool — reads LF (125 kHz) and HF (13.56 MHz) tags, identifies type.",
+    "connection": "LF antenna for 125 kHz (HID/EM/indala); HF antenna for 13.56 MHz (MIFARE/NTAG/iCLASS).",
+    "commands": [
+     "pm3 --> hf search        # identify any HF tag",
+     "pm3 --> lf search        # identify any LF tag",
+     "pm3 --> hf mf info        # MIFARE Classic details"
+    ],
+    "caveats": "Swap to the correct (LF vs HF) antenna. 'search' is read-only identification.",
+    "auto": true
+   },
+   {
+    "tool": "Flipper Zero (NFC/RFID)",
+    "signature": null,
+    "applicability": "Quick field read of LF (125 kHz) and HF (13.56 MHz).",
+    "connection": "Hold the tag to the Flipper back.",
+    "commands": [
+     "# Flipper UI: NFC -> Read (13.56 MHz) ; 125 kHz RFID -> Read ; save the dump"
+    ],
+    "caveats": "Flipper reads most common tags but can't crack MIFARE keys on-device as deeply as a Proxmark.",
+    "auto": false
+   },
+   {
+    "tool": "ACR122U + libnfc",
+    "signature": "acr122u",
+    "applicability": "Cheap USB HF (13.56 MHz) reader for ISO14443.",
+    "connection": "USB PC/SC reader; place the tag on it.",
+    "commands": [
+     "nfc-list                 # UID + tag type",
+     "nfc-mfclassic r a dump.mfd keys.dat   # read MIFARE Classic with known keys"
+    ],
+    "caveats": "HF-only (13.56 MHz) — no LF. Needs pcscd stopped or the pn533 driver blacklisted for libnfc.",
+    "auto": true
+   }
+  ],
+  "TC-044": [
+   {
+    "tool": "Proxmark3 (sniff/eavesdrop)",
+    "signature": "proxmark3",
+    "applicability": "Capture a live reader<->tag exchange to recover nonces/keys/credential bits.",
+    "connection": "Place the Proxmark antenna between the reader and card during a genuine transaction.",
+    "commands": [
+     "pm3 --> hf 14a sniff      # capture ISO14443-A exchange",
+     "pm3 --> hf 14a list       # decode the trace",
+     "pm3 --> hf mf hardnested ...   # recover a key from captured nonces"
+    ],
+    "caveats": "Timing-sensitive; the antenna must be in the field during the real tap. Purely passive capture.",
+    "auto": true
+   },
+   {
+    "tool": "Proxmark3 (LF sniff)",
+    "signature": "proxmark3",
+    "applicability": "Snoop a 125 kHz reader<->fob pairing.",
+    "connection": "LF antenna near the reader during a present.",
+    "commands": [
+     "pm3 --> lf sniff",
+     "pm3 --> lf search / data plot   # recover the raw ID bits"
+    ],
+    "caveats": "LF credentials are usually static (no crypto) — a sniff or a read both yield the ID.",
+    "auto": true
+   }
+  ],
+  "TC-045": [
+   {
+    "tool": "Raspberry Pi + MCP2515 HAT",
+    "signature": null,
+    "applicability": "Low-cost SocketCAN capture.",
+    "connection": "Target CAN_H/CAN_L/GND to the HAT terminals; 120 Ohm at the two bus ends.",
+    "commands": [
+     "sudo ip link set can0 up type can bitrate 250000 listen-only on",
+     "candump -ta can0 | tee can_$(date +%s).log",
+     "candump -l can0   # writes candump-<ts>.log for canplayer"
+    ],
+    "caveats": "LISTEN-ONLY first so the Pi never ACKs/disturbs the bus. Match the bit-rate or you capture nothing/errors.",
+    "auto": false
+   },
+   {
+    "tool": "USB-CAN adapter (CANable / slcan)",
+    "signature": null,
+    "applicability": "Portable USB SocketCAN via slcand.",
+    "connection": "CAN_H/CAN_L/GND to the adapter; bring up slcan.",
+    "commands": [
+     "sudo slcand -o -c -s6 /dev/ttyACM0 can0   # -s6 = 500k (s5=250k,s4=125k)",
+     "sudo ip link set can0 up",
+     "candump -ta can0 | tee can.log"
+    ],
+    "caveats": "The -sN flag sets the bitrate (s6=500k). CANable firmware (candleLight) also presents native gs_usb — then skip slcand and just 'ip link set can0 up type can bitrate ...'.",
+    "auto": false
+   },
+   {
+    "tool": "Kvaser Leaf / USBcan",
+    "signature": null,
+    "applicability": "Pro-grade, reliable timestamps; native SocketCAN (kvaser_usb).",
+    "connection": "DB9 CAN (CiA 303-1: CAN_L=2, CAN_H=7, GND=3) or screw terminals.",
+    "commands": [
+     "sudo ip link set can0 up type can bitrate 250000",
+     "candump -ta can0",
+     "# or Kvaser canlib: candump / the Kvaser Python canlib"
+    ],
+    "caveats": "Kvaser is a bus participant by default (ACKs); use 'listen-only on' to stay passive.",
+    "auto": false
+   },
+   {
+    "tool": "PEAK PCAN-USB",
+    "signature": "pcan_usb",
+    "applicability": "Industry-standard, SocketCAN via peak_usb.",
+    "connection": "DB9 CiA 303-1 pinout.",
+    "commands": [
+     "sudo ip link set can0 up type can bitrate 250000",
+     "candump -ta can0",
+     "# PCAN-View (Windows) for a GUI trace"
+    ],
+    "caveats": "Set listen-only via 'ip link ... type can ... listen-only on' to avoid ACKing a safety bus.",
+    "auto": true
+   }
+  ],
+  "TC-046": [
+   {
+    "tool": "can-utils (any SocketCAN adapter)",
+    "signature": null,
+    "applicability": "Replay a captured log, send single frames, or fuzz — the core injection toolkit.",
+    "connection": "Adapter on the bus, interface up at the right bitrate (NOT listen-only for injection).",
+    "commands": [
+     "canplayer -I can.log   # replay a candump log verbatim",
+     "cansend can0 123#DEADBEEF   # single frame",
+     "cangen can0 -I i -L 8 -D r -g 5   # fuzz: random IDs/data every 5 ms"
+    ],
+    "caveats": "GATED. Only after the TC-048 safety gate + written authorization. cangen floods — never on a live vehicle/robot/medical bus.",
+    "auto": false
+   },
+   {
+    "tool": "caring caribou (cc.py)",
+    "signature": null,
+    "applicability": "Structured send/fuzz with CAN-aware modules.",
+    "connection": "SocketCAN up.",
+    "commands": [
+     "python3 cc.py send message -d can0 123#1122334455667788",
+     "python3 cc.py fuzz random -d can0",
+     "python3 cc.py fuzz replay -d can0 session.csv"
+    ],
+    "caveats": "GATED. Prefer targeted replays of observed control frames over random fuzz on safety-critical buses.",
+    "auto": false
+   },
+   {
+    "tool": "SavvyCAN + USB2CAN/CANable",
+    "signature": null,
+    "applicability": "GUI replay/compare/flood with frame editing.",
+    "connection": "GVRET-compatible adapter (ESP32-RET/CANable).",
+    "commands": [
+     "# SavvyCAN: Connection -> GVRET serial -> Send Frames / Replay saved capture / Flood with edited frames"
+    ],
+    "caveats": "GATED. SavvyCAN's flooding/replay is powerful — scope the ID range first.",
+    "auto": false
+   }
+  ],
+  "TC-047": [
+   {
+    "tool": "can-utils (cansniffer)",
+    "signature": null,
+    "applicability": "Live diff view to spot which IDs change when you actuate a control.",
+    "connection": "SocketCAN up, listen-only for mapping.",
+    "commands": [
+     "cansniffer -c can0   # colourises bytes that change",
+     "# actuate a function on the device and note which ID/bytes move",
+     "candump can0 | awk '{print $2}' | sort -u   # full ID inventory"
+    ],
+    "caveats": "Map by correlation: toggle one function at a time. Keep it read-only (listen-only) during enumeration.",
+    "auto": false
+   },
+   {
+    "tool": "caring caribou (cc.py)",
+    "signature": null,
+    "applicability": "Automated ID discovery + UDS service scan.",
+    "connection": "SocketCAN up.",
+    "commands": [
+     "python3 cc.py listener -d can0   # arbitration-ID inventory + frequency",
+     "python3 cc.py uds discovery -d can0   # find UDS diagnostic servers",
+     "python3 cc.py uds services -d can0 0x7E0 0x7E8"
+    ],
+    "caveats": "UDS discovery SENDS frames — gate it. Diagnostic sessions can change ECU state.",
+    "auto": false
+   },
+   {
+    "tool": "SavvyCAN",
+    "signature": null,
+    "applicability": "Visual frame analysis, DBC decode, bus load.",
+    "connection": "GVRET adapter.",
+    "commands": [
+     "# SavvyCAN: Frames list -> sort by ID -> 'Flow View' to correlate actuation with IDs; load a DBC to decode signals"
+    ],
+    "caveats": "Read-only analysis mode is safe; do not use its send/flood during enumeration.",
+    "auto": false
+   }
+  ],
+  "TC-048": [
+   {
+    "tool": "Multimeter",
+    "signature": null,
+    "applicability": "Confirms the DB9/terminal is CAN (not RS-232) before any transceiver is powered.",
+    "connection": "Probe suspected CAN_H (pin7) / CAN_L (pin2) to GND (pin3), board powered, bus idle.",
+    "commands": [
+     "# CAN recessive idle: CAN_H ~2.5 V, CAN_L ~2.5 V (diff ~0 V); brief 2V/1.5V split during traffic",
+     "# RS-232 idle: TXD at -5..-15 V -> NOT CAN"
+    ],
+    "caveats": "A negative idle = RS-232; do not attach a CAN transceiver. This is the gate for all transmit cases.",
+    "auto": false
+   },
+   {
+    "tool": "SocketCAN listen-only (any adapter)",
+    "signature": null,
+    "applicability": "Confirms live CAN traffic + bitrate without transmitting.",
+    "connection": "Adapter on the bus, listen-only.",
+    "commands": [
+     "sudo ip link set can0 up type can bitrate 250000 listen-only on",
+     "candump can0   # frames with valid IDs = real CAN at that bitrate",
+     "# no frames at any bitrate -> re-check wiring/level before escalating"
+    ],
+    "caveats": "If frames only appear at one bitrate, that is the bus rate. Still passive — the ACK-less listen-only mode cannot disturb the bus.",
+    "auto": false
+   }
+  ],
+  "TC-049": [
+   {
+    "tool": "KillerBee (zbdump/zbwireshark)",
+    "signature": null,
+    "applicability": "Capture 802.15.4/Zigbee frames.",
+    "connection": "ApiMote / CC2531 / RZUSBstick / nRF52840 with KillerBee firmware.",
+    "commands": [
+     "zbid   # list KillerBee radios",
+     "zbstumbler   # find active channels/PANs",
+     "zbdump -c 15 -w zigbee.pcap   # capture on channel 15"
+    ],
+    "caveats": "Zigbee channels 11-26 (2.4 GHz). zbstumbler first to find the channel; then zbdump. Passive.",
+    "auto": false
+   },
+   {
+    "tool": "nRF Sniffer 802.15.4 + Wireshark",
+    "signature": "nrf52840_dongle",
+    "applicability": "Capture into Wireshark with the TI/nRF 802.15.4 dissector.",
+    "connection": "nRF52840 dongle with the 802.15.4 sniffer firmware.",
+    "commands": [
+     "# flash the nRF 802.15.4 sniffer; set channel in the Wireshark extcap",
+     "# Wireshark: decode-as Zigbee; supply the network key to decrypt (if known)"
+    ],
+    "caveats": "Decryption needs the Trust Center link key / network key (see XGEN-ZIGBEE-01). Passive capture otherwise.",
+    "auto": true
+   },
+   {
+    "tool": "Aether-Z — pr0t31n",
+    "signature": null,
+    "applicability": "Orchestrated Zigbee survey/capture.",
+    "connection": "KillerBee-class radio; via Crucible/CLI.",
+    "commands": [],
+    "caveats": "Survey/capture is passive. Phase flags: aether skill.",
+    "auto": false
+   }
+  ],
+  "TC-050": [
+   {
+    "tool": "nRF Sniffer (nRF52840) + crackle",
+    "signature": "nrf52840_dongle",
+    "applicability": "Capture BLE legacy pairing + recover the TK/LTK (PIN) offline.",
+    "connection": "nRF52840 dongle with nRF Sniffer firmware; capture during a pairing.",
+    "commands": [
+     "# nRF Sniffer extcap in Wireshark, follow a device through pairing",
+     "crackle -i pairing.pcap -o decrypted.pcap   # recovers legacy-pairing TK/LTK"
+    ],
+    "caveats": "crackle breaks LEGACY (Just-Works/4-digit) pairing only. LE Secure Connections (ECDH) defeats it (the pass). Must capture the pairing moment.",
+    "auto": true
+   },
+   {
+    "tool": "Ubertooth One",
+    "signature": "ubertooth",
+    "applicability": "Follow/capture BLE connections for the pairing exchange.",
+    "connection": "Ubertooth One.",
+    "commands": [
+     "ubertooth-btle -f -c pairing.pcap   # follow connections to pcap",
+     "# then crackle on the pcap"
+    ],
+    "caveats": "Single-channel follow can miss hops; nRF/Sniffle is more reliable on modern hopping. Passive.",
+    "auto": true
+   },
+   {
+    "tool": "Sniffle (TI CC1352/CC26x2)",
+    "signature": null,
+    "applicability": "Robust modern BLE sniffing incl. 2M PHY + hop following.",
+    "connection": "CC1352R/Sonoff dongle with Sniffle firmware.",
+    "commands": [
+     "python3 sniff_receiver.py -s /dev/ttyACM0 -o pairing.pcap",
+     "# then crackle for legacy pairing"
+    ],
+    "caveats": "Best for BLE 5 / fast-hopping targets. Passive capture.",
+    "auto": false
+   }
+  ],
+  "TC-051": [
+   {
+    "tool": "BlueZ btmon + bluetoothctl",
+    "signature": null,
+    "applicability": "Verify the pairing uses LE Secure Connections + the association model (MITM protection).",
+    "connection": "BlueZ adapter.",
+    "commands": [
+     "sudo btmon &   # watch SMP Pairing Request/Response",
+     "bluetoothctl -> pair <MAC>   # observe the IO-capability/association model",
+     "# SMP: check SC flag=1, MITM flag, and that it is not Just-Works where it should be authenticated"
+    ],
+    "caveats": "Read-only verification. Just-Works with sensitive characteristics = a finding; passkey/numeric-compare + SC = pass.",
+    "auto": false
+   },
+   {
+    "tool": "nRF Connect (mobile/desktop)",
+    "signature": null,
+    "applicability": "Inspect pairing/bonding + GATT with a friendly UI.",
+    "connection": "Phone/PC with nRF Connect.",
+    "commands": [
+     "# nRF Connect: Connect -> Bond -> observe the security request + method; browse GATT"
+    ],
+    "caveats": "Great for interactive verification; not a sniffer — pair it with nRF Sniffer for OTA evidence.",
+    "auto": false
+   }
+  ],
+  "TC-052": [
+   {
+    "tool": "BlueZ (bluetoothctl/gatttool)",
+    "signature": null,
+    "applicability": "Test reconnection without re-pairing (persistent bond re-use).",
+    "connection": "BlueZ adapter already bonded, or a captured LTK.",
+    "commands": [
+     "bluetoothctl -> connect <MAC>   # reconnect; should resume encryption from the stored LTK",
+     "gatttool -b <MAC> --sec-level=high -I   # interactive, encrypted"
+    ],
+    "caveats": "Read-only. Confirms the bond persists; it is a finding only if a cloned/leaked LTK lets an unauthorized device reconnect.",
+    "auto": false
+   }
+  ],
+  "TC-053": [
+   {
+    "tool": "Mirage (BLE MITM)",
+    "signature": null,
+    "applicability": "Active BLE man-in-the-middle relay (clone peripheral, relay to central).",
+    "connection": "Two BLE adapters/dongles.",
+    "commands": [
+     "mirage ble_mitm TARGET=<MAC> INTERFACE1=hci0 INTERFACE2=hci1",
+     "# captures + can tamper GATT in transit"
+    ],
+    "caveats": "GATED. Active MITM — authorized bench only. SC/numeric-compare pairing with a bonded central resists the clone (the pass).",
+    "auto": false
+   },
+   {
+    "tool": "GATTacker / BtleJuice",
+    "signature": null,
+    "applicability": "Node-based BLE MITM (peripheral clone + web proxy for GATT tamper).",
+    "connection": "Two BLE dongles (one scan/clone, one advertise).",
+    "commands": [
+     "# GATTacker: ws-slave.js (clone) + central.js (advertise clone) -> proxy GATT",
+     "# BtleJuice: btlejuice-proxy + web UI to intercept/modify"
+    ],
+    "caveats": "GATED. Bench only. Older stacks; Mirage is the more current choice.",
+    "auto": false
+   }
+  ],
+  "TC-054": [
+   {
+    "tool": "eaphammer / hostapd-wpe",
+    "signature": null,
+    "applicability": "Rogue AP / evil-twin with a captive portal or EAP credential capture.",
+    "connection": "AP-capable adapter + optional upstream NIC.",
+    "commands": [
+     "./eaphammer --cert-wizard",
+     "./eaphammer -i wlan0 --essid <TARGET> --captive-portal",
+     "# WPA-Enterprise cred theft: ./eaphammer -i wlan0 --essid <T> --creds"
+    ],
+    "caveats": "GATED. Stand up only in scope; a captive portal that harvests creds is an active deception — authorized assessments only.",
+    "auto": false
+   },
+   {
+    "tool": "bettercap",
+    "signature": null,
+    "applicability": "Evil-twin + captive portal via modules.",
+    "connection": "AP-capable adapter.",
+    "commands": [
+     "sudo bettercap -iface wlan0",
+     "> set wifi.ap.ssid <TARGET>; wifi.recon on; set ticker.commands 'wifi.deauth <AP>'",
+     "> caplet http-ui / captive portal caplet"
+    ],
+    "caveats": "GATED. bettercap's deauth+AP combo is powerful — scope strictly.",
+    "auto": false
+   },
+   {
+    "tool": "wifiphisher",
+    "signature": null,
+    "applicability": "Automated rogue-AP phishing scenarios (firmware-upgrade/OAuth pages).",
+    "connection": "Two adapters (one AP, one deauth).",
+    "commands": [
+     "sudo wifiphisher -e <TARGET> -p firmware-upgrade"
+    ],
+    "caveats": "GATED. Social-engineering template — authorized engagements with consent only.",
+    "auto": false
+   }
+  ],
+  "TC-055": [
+   {
+    "tool": "eaphammer (MANA) / hostapd-mana",
+    "signature": null,
+    "applicability": "KARMA/MANA — answer client probe requests to lure PNL-leaking clients.",
+    "connection": "AP-capable adapter.",
+    "commands": [
+     "./eaphammer -i wlan0 --mana --loud",
+     "# hostapd-mana: enable_mana=1, mana_loud=1 in hostapd.conf"
+    ],
+    "caveats": "GATED. 'loud' MANA responds to all probes — lab/scope only. Modern clients with MAC randomization + no auto-join resist this (the pass).",
+    "auto": false
+   },
+   {
+    "tool": "bettercap",
+    "signature": null,
+    "applicability": "Probe-response/KARMA behaviour.",
+    "connection": "AP-capable adapter.",
+    "commands": [
+     "sudo bettercap -iface wlan0",
+     "> wifi.recon on; set wifi.ap.ssid ''; wifi.ap on   # responds to probes"
+    ],
+    "caveats": "GATED. Scope to the test clients.",
+    "auto": false
+   }
+  ],
+  "TC-056": [
+   {
+    "tool": "Scapy (802.11v BTM)",
+    "signature": null,
+    "applicability": "Craft a BSS Transition Management request to test unsolicited-roam acceptance.",
+    "connection": "Monitor-mode adapter (injection-capable).",
+    "commands": [
+     "# craft a WNM BTM Request (action frame, category 10, action 7) in Scapy and inject with sendp()",
+     "# observe whether the client roams to the attacker-named BSSID"
+    ],
+    "caveats": "GATED. 802.11v BTM exploitation is niche; exact frame fields depend on the client. Capture a genuine BTM first to model it.",
+    "auto": false
+   }
+  ],
+  "TC-057": [
+   {
+    "tool": "airodump-ng (aircrack-ng)",
+    "signature": null,
+    "applicability": "Harvest client probe requests passively.",
+    "connection": "USB Wi-Fi adapter in monitor mode (mt7612u/rt3070/ath9k_htc).",
+    "commands": [
+     "sudo airmon-ng start wlan0",
+     "sudo airodump-ng -w probes --output-format pcap wlan0mon",
+     "# clients + their probed SSIDs appear in the lower 'STATION / Probes' table"
+    ],
+    "caveats": "Passive. Directed probes reveal previously-joined SSIDs (PNL) = a KARMA/evil-twin target list.",
+    "auto": false
+   },
+   {
+    "tool": "hcxdumptool",
+    "signature": null,
+    "applicability": "Efficient probe/PMKID harvest with filtering.",
+    "connection": "Monitor-mode adapter.",
+    "commands": [
+     "sudo hcxdumptool -i wlan0mon -o probes.pcapng --enable_status=1",
+     "hcxpcapngtool -o /dev/null --prefix=probes probes.pcapng   # extract SSIDs/clients"
+    ],
+    "caveats": "hcxdumptool also actively solicits unless run with capture-only options — use passive flags to stay recon-only.",
+    "auto": false
+   },
+   {
+    "tool": "Kismet",
+    "signature": null,
+    "applicability": "GUI/long-run survey of clients, SSIDs and manufacturers.",
+    "connection": "Monitor-mode adapter (Kismet sets it).",
+    "commands": [
+     "sudo kismet -c wlan0",
+     "# web UI :2501 -> Devices -> filter Clients -> probed SSIDs per MAC"
+    ],
+    "caveats": "Great for extended passive collection + geolocation; heavier than airodump for a quick harvest.",
+    "auto": false
+   },
+   {
+    "tool": "Aether (Wi-Fi) — pr0t31n",
+    "signature": null,
+    "applicability": "Orchestrates the recon phase (client + probe harvest) within engagement scope.",
+    "connection": "Monitor-mode adapter; launched from Crucible or the Aether CLI.",
+    "commands": [],
+    "caveats": "Recon is passive. Exact phase flags: see the aether skill. Aether's active phases (deauth/rogue-AP) are scope-gated — not used for harvest.",
+    "auto": false
+   }
+  ],
+  "TC-058": [
+   {
+    "tool": "Evil-twin WPA2-only clone (hostapd)",
+    "signature": null,
+    "applicability": "Force WPA3-SAE transition-mode clients down to WPA2.",
+    "connection": "AP-capable adapter cloning the target SSID as WPA2-PSK.",
+    "commands": [
+     "# hostapd.conf: ssid=<TARGET>, wpa=2, wpa_key_mgmt=WPA-PSK (no SAE)",
+     "sudo hostapd rogue.conf   # transition-mode clients may associate over WPA2"
+    ],
+    "caveats": "GATED. A WPA3-only client refuses (the pass); a transition-mode client is downgradeable. Lab/scope only.",
+    "auto": false
+   },
+   {
+    "tool": "Dragonblood tools (dragonslayer/dragondrain)",
+    "signature": null,
+    "applicability": "Test SAE for known downgrade/DoS (CVE-2019-9494..9499 class).",
+    "connection": "Monitor/AP adapter.",
+    "commands": [
+     "./dragondrain -i wlan0 -t <AP> -n 10   # SAE commit flood (DoS)",
+     "./dragonslayer -i wlan0 ...   # EAP-pwd downgrade"
+    ],
+    "caveats": "GATED / DoS. dragondrain floods SAE commits — bench only. Confirms SAE anti-clogging + patch level.",
+    "auto": false
+   }
+  ],
+  "TC-059": [
+   {
+    "tool": "wash + reaver/bully",
+    "signature": null,
+    "applicability": "Discover WPS-enabled APs and test WPS PIN exposure.",
+    "connection": "Monitor-mode adapter.",
+    "commands": [
+     "sudo wash -i wlan0mon   # list WPS APs + locked state",
+     "sudo reaver -i wlan0mon -b <AP> -vv   # PIN attack (GATED)",
+     "# Pixie-dust: reaver ... -K 1"
+    ],
+    "caveats": "GATED. Reaver is active brute force — authorized only. A locked/ rate-limited WPS (or WPS off) is the pass.",
+    "auto": false
+   },
+   {
+    "tool": "wpa_cli (Wi-Fi Direct/P2P)",
+    "signature": null,
+    "applicability": "Enumerate Wi-Fi Direct / P2P peers + services.",
+    "connection": "P2P-capable adapter.",
+    "commands": [
+     "wpa_cli -i p2p-dev-wlan0 p2p_find",
+     "wpa_cli p2p_peers",
+     "wpa_cli p2p_serv_disc_req"
+    ],
+    "caveats": "P2P discovery is passive-ish; a P2P connect/WPS-push is active — gate it.",
+    "auto": false
+   }
+  ],
+  "TC-060": [
+   {
+    "tool": "SEGGER J-Link",
+    "signature": "jlink",
+    "applicability": "Preferred USB probe; broad SoC support, fast, reliable. Auto-detected by Gearbox (HW_SIGNATURES jlink).",
+    "connection": "JTAG: TCK/TMS/TDI/TDO + GND to the target debug pads; tie VTref to target I/O voltage (do NOT power the target from the probe). SWD: SWCLK/SWDIO/GND.",
+    "commands": [
+     "openocd -f interface/jlink.cfg -f target/<soc>.cfg -c 'init; scan_chain; exit'",
+     "openocd -f interface/jlink.cfg -f target/<soc>.cfg -c 'init; dap info 0; targets; halt; exit'"
+    ],
+    "caveats": "Set VTref to the measured target voltage first. A target cfg is needed for dap/halt/memory ops (scan_chain works without one).",
+    "auto": true
+   },
+   {
+    "tool": "ST-Link V2/V2.1/V3",
+    "signature": "stlink",
+    "applicability": "Cheap, ubiquitous; SWD-primary (ideal for Cortex-M SWD, limited raw JTAG). Auto-detected (stlink).",
+    "connection": "SWD: SWCLK/SWDIO/GND/(nRST); 3.3V reference on the target side.",
+    "commands": [
+     "openocd -f interface/stlink.cfg -f target/<soc>.cfg -c 'init; dap info 0; targets; halt; exit'"
+    ],
+    "caveats": "ST-Link speaks SWD best; for wide multi-TAP JTAG chains prefer J-Link/FT2232.",
+    "auto": true
+   },
+   {
+    "tool": "FT2232 / Tigard",
+    "signature": "ft2232",
+    "applicability": "Flexible FTDI MPSSE probe; JTAG+SWD, 3.3V-safe. Auto-detected (ft2232).",
+    "connection": "Wire per the FTDI layout cfg (Tigard labels its JTAG/SWD header); GND common.",
+    "commands": [
+     "openocd -f interface/ftdi/tigard.cfg -f target/<soc>.cfg -c 'init; scan_chain; exit'"
+    ],
+    "caveats": "Use the correct ftdi layout cfg for your board (tigard.cfg, or a custom ftdi/*.cfg) or the pins won't map.",
+    "auto": true
+   },
+   {
+    "tool": "Bus Pirate",
+    "signature": "buspirate",
+    "applicability": "Last-resort USB probe when nothing else is present. Auto-detected (buspirate).",
+    "connection": "CLK/MOSI/MISO/CS mapped to TCK/TDI/TDO/TMS per the buspirate.cfg; GND common.",
+    "commands": [
+     "openocd -f interface/buspirate.cfg -c 'adapter speed 100' -c 'init; scan_chain; exit'"
+    ],
+    "caveats": "Very slow (~kHz). Needs recent Bus Pirate firmware. Fine for a presence/IDCODE check, painful for dumps.",
+    "auto": true
+   },
+   {
+    "tool": "Raspberry Pi 4B/5 GPIO (no USB probe)",
+    "signature": null,
+    "applicability": "Automated FALLBACK: used by Gearbox only when running ON a Pi 4B/5 with no USB probe attached. Also the manual option when you have only a Pi.",
+    "connection": "3.3V ONLY. BCM pinout: TCK=GPIO11(pin23) TMS=GPIO25(pin22) TDI=GPIO10(pin19) TDO=GPIO9(pin21) TRST=GPIO7(pin26) SRST=GPIO24(pin18) GND=pin20/25.",
+    "commands": [
+     "# Pi 5 (linuxgpiod, RP1 -> gpiochip4):",
+     "openocd -f <generated openocd_rpi_gpio.cfg> -c 'init; scan_chain; exit'",
+     "# Pi 4 uses bcm2835gpio (peripheral_base 0xFE000000) — Gearbox generates the right driver per model."
+    ],
+    "caveats": "3.3V only — never wire a 5V target to Pi GPIO. Pi 5 GPIOs are behind the RP1 (use linuxgpiod, verify gpiochip4; bcm2835gpio does NOT work on Pi 5). ~100 kHz, slow. Confirm the target is wired to these exact pins before trusting a negative result.",
+    "auto": false
+   }
+  ],
+  "TC-061": [
+   {
+    "tool": "SEGGER J-Link",
+    "signature": "jlink",
+    "applicability": "Preferred USB probe; broad SoC support, fast, reliable. Auto-detected by Gearbox (HW_SIGNATURES jlink).",
+    "connection": "JTAG: TCK/TMS/TDI/TDO + GND to the target debug pads; tie VTref to target I/O voltage (do NOT power the target from the probe). SWD: SWCLK/SWDIO/GND.",
+    "commands": [
+     "openocd -f interface/jlink.cfg -f target/<soc>.cfg -c 'init; scan_chain; exit'",
+     "openocd -f interface/jlink.cfg -f target/<soc>.cfg -c 'init; dap info 0; targets; halt; exit'"
+    ],
+    "caveats": "Set VTref to the measured target voltage first. A target cfg is needed for dap/halt/memory ops (scan_chain works without one).",
+    "auto": true
+   },
+   {
+    "tool": "ST-Link V2/V2.1/V3",
+    "signature": "stlink",
+    "applicability": "Cheap, ubiquitous; SWD-primary (ideal for Cortex-M SWD, limited raw JTAG). Auto-detected (stlink).",
+    "connection": "SWD: SWCLK/SWDIO/GND/(nRST); 3.3V reference on the target side.",
+    "commands": [
+     "openocd -f interface/stlink.cfg -f target/<soc>.cfg -c 'init; dap info 0; targets; halt; exit'"
+    ],
+    "caveats": "ST-Link speaks SWD best; for wide multi-TAP JTAG chains prefer J-Link/FT2232.",
+    "auto": true
+   },
+   {
+    "tool": "FT2232 / Tigard",
+    "signature": "ft2232",
+    "applicability": "Flexible FTDI MPSSE probe; JTAG+SWD, 3.3V-safe. Auto-detected (ft2232).",
+    "connection": "Wire per the FTDI layout cfg (Tigard labels its JTAG/SWD header); GND common.",
+    "commands": [
+     "openocd -f interface/ftdi/tigard.cfg -f target/<soc>.cfg -c 'init; scan_chain; exit'"
+    ],
+    "caveats": "Use the correct ftdi layout cfg for your board (tigard.cfg, or a custom ftdi/*.cfg) or the pins won't map.",
+    "auto": true
+   },
+   {
+    "tool": "Bus Pirate",
+    "signature": "buspirate",
+    "applicability": "Last-resort USB probe when nothing else is present. Auto-detected (buspirate).",
+    "connection": "CLK/MOSI/MISO/CS mapped to TCK/TDI/TDO/TMS per the buspirate.cfg; GND common.",
+    "commands": [
+     "openocd -f interface/buspirate.cfg -c 'adapter speed 100' -c 'init; scan_chain; exit'"
+    ],
+    "caveats": "Very slow (~kHz). Needs recent Bus Pirate firmware. Fine for a presence/IDCODE check, painful for dumps.",
+    "auto": true
+   },
+   {
+    "tool": "Raspberry Pi 4B/5 GPIO (no USB probe)",
+    "signature": null,
+    "applicability": "Automated FALLBACK: used by Gearbox only when running ON a Pi 4B/5 with no USB probe attached. Also the manual option when you have only a Pi.",
+    "connection": "3.3V ONLY. BCM pinout: TCK=GPIO11(pin23) TMS=GPIO25(pin22) TDI=GPIO10(pin19) TDO=GPIO9(pin21) TRST=GPIO7(pin26) SRST=GPIO24(pin18) GND=pin20/25.",
+    "commands": [
+     "# Pi 5 (linuxgpiod, RP1 -> gpiochip4):",
+     "openocd -f <generated openocd_rpi_gpio.cfg> -c 'init; scan_chain; exit'",
+     "# Pi 4 uses bcm2835gpio (peripheral_base 0xFE000000) — Gearbox generates the right driver per model."
+    ],
+    "caveats": "3.3V only — never wire a 5V target to Pi GPIO. Pi 5 GPIOs are behind the RP1 (use linuxgpiod, verify gpiochip4; bcm2835gpio does NOT work on Pi 5). ~100 kHz, slow. Confirm the target is wired to these exact pins before trusting a negative result.",
+    "auto": false
+   }
+  ],
+  "TC-062": [
+   {
+    "tool": "ST-Link V2/V3",
+    "signature": "stlink",
+    "applicability": "Preferred for SWD on Cortex-M. Auto-detected (stlink).",
+    "connection": "SWCLK/SWDIO/GND + optional nRST to the SWD pads; 3.3V reference.",
+    "commands": [
+     "openocd -f interface/stlink.cfg -f target/<soc>.cfg -c 'init; dap info 0; targets; halt; exit'"
+    ],
+    "caveats": "The go-to SWD probe; fast and well-supported.",
+    "auto": true
+   },
+   {
+    "tool": "SEGGER J-Link",
+    "signature": "jlink",
+    "applicability": "Excellent SWD support + broad SoC coverage. Auto-detected (jlink).",
+    "connection": "SWCLK/SWDIO/GND; VTref to target voltage.",
+    "commands": [
+     "openocd -f interface/jlink.cfg -f target/<soc>.cfg -c 'init; dap info 0; targets; halt; exit'"
+    ],
+    "caveats": "Set VTref to target voltage; don't back-power the target.",
+    "auto": true
+   },
+   {
+    "tool": "FT2232 / Tigard",
+    "signature": "ft2232",
+    "applicability": "SWD via MPSSE; 3.3V-safe. Auto-detected (ft2232).",
+    "connection": "SWCLK/SWDIO/GND per the ftdi SWD layout cfg.",
+    "commands": [
+     "openocd -f interface/ftdi/tigard-swd.cfg -f target/<soc>.cfg -c 'init; dap info 0; halt; exit'"
+    ],
+    "caveats": "Use the SWD-specific ftdi layout cfg (SWDIO is bidirectional — needs the resistor/level per the board).",
+    "auto": true
+   },
+   {
+    "tool": "Raspberry Pi 4B/5 GPIO (no USB probe)",
+    "signature": null,
+    "applicability": "Automated FALLBACK on a Pi 4B/5, and the manual Pi-only option.",
+    "connection": "3.3V ONLY. BCM pinout: SWCLK=GPIO25(pin22), SWDIO=GPIO24(pin18) with a series resistor (~1k) on SWDIO, GND=pin20, nRESET=GPIO18(pin12).",
+    "commands": [
+     "# Pi 5 (linuxgpiod): openocd -f <rpi_gpio_swd.cfg> -c 'transport select swd; init; dap info 0; halt; exit'"
+    ],
+    "caveats": "3.3V only. SWDIO is bidirectional — use the series resistor. Pi 5 = linuxgpiod/gpiochip4; Pi 4 = bcm2835gpio. Slow (~100 kHz).",
+    "auto": false
+   }
+  ],
+  "TC-063": [
+   {
+    "tool": "Qorvo DW3000/DWM3000 dev kit",
+    "signature": "heltec_uwb",
+    "applicability": "UWB channel ID + traffic interception on 802.15.4z.",
+    "connection": "Qorvo DWM3000EVB (nRF52840 host) as a sniffer.",
+    "commands": [
+     "# Qorvo sniffer example app: set channel (5/9), capture frames; decode ranging (SS-TWR/DS-TWR) exchanges"
+    ],
+    "caveats": "UWB tooling is vendor-SDK-bound. Channel 5 (~6.5 GHz) / 9 (~8 GHz). Passive observation of ranging frames.",
+    "auto": true
+   },
+   {
+    "tool": "Aether-U — pr0t31n",
+    "signature": null,
+    "applicability": "Orchestrated UWB/RTLS recon.",
+    "connection": "Qorvo-class UWB radio; via Crucible/CLI.",
+    "commands": [],
+    "caveats": "Recon phase. Phase flags: aether skill. UWB injection/replay are largely not characterized in open tooling.",
+    "auto": false
+   }
+  ],
+  "TC-064": [
+   {
+    "tool": "Qorvo DW3000 (crafted TX)",
+    "signature": "heltec_uwb",
+    "applicability": "Inject crafted UWB frames to test acceptance.",
+    "connection": "DWM3000 dev kit as a transmitter.",
+    "commands": [
+     "# Qorvo API: build a frame, dwt_writetxdata() + dwt_starttx() on the target channel/preamble code"
+    ],
+    "caveats": "GATED. Requires matching preamble code/PRF/SFD of the target. Largely bench-only; success depends on the ranging scheme.",
+    "auto": false
+   }
+  ],
+  "TC-065": [
+   {
+    "tool": "Qorvo DW3000 (replay)",
+    "signature": "heltec_uwb",
+    "applicability": "Replay captured UWB ranging frames.",
+    "connection": "DWM3000 dev kit.",
+    "commands": [
+     "# retransmit a captured frame with the same channel/preamble parameters"
+    ],
+    "caveats": "GATED. Secure ranging (STS, 802.15.4z scrambled timestamp sequence) defeats replay (the pass). Bench only.",
+    "auto": false
+   }
+  ],
+  "TC-066": [
+   {
+    "tool": "Qorvo DW3000 / wideband noise (shielded)",
+    "signature": "heltec_uwb",
+    "applicability": "UWB service-disruption / jamming susceptibility.",
+    "connection": "UWB TX or a wideband noise source, shielded enclosure.",
+    "commands": [
+     "# continuous TX on the UWB channel; observe ranging/localization failure + fail-safe behaviour"
+    ],
+    "caveats": "EXTREME CAUTION — DoS. Shielded enclosure, authorized only. Confirms whether localization fails safe.",
+    "auto": false
+   }
+  ],
+  "TC-067": [
+   {
+    "tool": "UWB relay rig (distance-reduction)",
+    "signature": null,
+    "applicability": "Practical distance-reduction / relay against non-secure ranging (e.g. passive-entry).",
+    "connection": "Two UWB radios as a relay (early-detect/late-commit).",
+    "commands": [
+     "# relay the preamble to forge a shorter time-of-flight; measure the reported distance vs true"
+    ],
+    "caveats": "GATED. The headline UWB attack: works only against ranging WITHOUT STS/secure-ranging (the pass is 4z STS enabled). Specialized rig; exact timing not fully characterized here.",
+    "auto": false
+   }
+  ],
+  "TC-071": [
+   {
+    "tool": "USB power meter",
+    "signature": null,
+    "applicability": "Verify bus-power delivery/limits on the port.",
+    "connection": "Inline USB power meter (e.g. a USB load/power tester).",
+    "commands": [
+     "# read V/A under no-load and with a known load; confirm it matches spec + current-limits"
+    ],
+    "caveats": "Read-only. A port over-delivering current or not current-limiting is the concern.",
+    "auto": false
+   },
+   {
+    "tool": "Multimeter",
+    "signature": null,
+    "applicability": "Measure VBUS directly.",
+    "connection": "Probe VBUS (pin1) to GND (pin4) on a breakout.",
+    "commands": [
+     "# expect ~5 V; note whether data lines are also present (power-only vs data port)"
+    ],
+    "caveats": "Read-only.",
+    "auto": false
+   }
+  ],
+  "TC-072": [
+   {
+    "tool": "USB mouse / jiggler",
+    "signature": null,
+    "applicability": "Does the port accept an unsolicited HID pointing device?",
+    "connection": "Plug a normal USB mouse (or a mouse-jiggler) in.",
+    "commands": [
+     "# observe cursor movement / wake -> HID mouse accepted"
+    ],
+    "caveats": "Baseline HID-acceptance check; pairs with the keystroke-injection cases.",
+    "auto": false
+   }
+  ],
+  "TC-073": [
+   {
+    "tool": "USB Rubber Ducky / Bash Bunny",
+    "signature": null,
+    "applicability": "Probe which OS key-combinations the port's HID can trigger.",
+    "connection": "Enumerate as keyboard.",
+    "commands": [
+     "# DuckyScript probes: GUI r (Run), CTRL ALT DEL, GUI x, etc.; note which are honoured"
+    ],
+    "caveats": "GATED. Maps the attack surface for the injection cases; authorized only.",
+    "auto": false
+   }
+  ],
+  "TC-074": [
+   {
+    "tool": "Bash Bunny (QuickCreds)",
+    "signature": null,
+    "applicability": "Rogue-USB credential/SSH-key dump.",
+    "connection": "ATTACKMODE combos; loot to the Bunny STORAGE.",
+    "commands": [
+     "# QuickCreds payload: RNDIS + Responder to grab net-NTLM; or HID to copy ~/.ssh + browser creds to STORAGE"
+    ],
+    "caveats": "GATED. Authorized engagements only; handle captured creds per the engagement data-handling rules.",
+    "auto": false
+   }
+  ],
+  "TC-075": [
+   {
+    "tool": "Bash Bunny / Rubber Ducky (reverse shell)",
+    "signature": null,
+    "applicability": "Rogue-USB reverse shell to a listener.",
+    "connection": "HID injection of a staged one-liner.",
+    "commands": [
+     "# DuckyScript: open a shell, run a reverse-shell one-liner to <attacker-ip:port>",
+     "# listener: nc -lvnp 4444"
+    ],
+    "caveats": "GATED. Active C2. Authorized, isolated lab only; never a clinical/production host.",
+    "auto": false
+   }
+  ],
+  "TC-076": [
+   {
+    "tool": "Bash Bunny (ECM) + Responder",
+    "signature": null,
+    "applicability": "Rogue USB network device + LLMNR/NBNS capture.",
+    "connection": "RNDIS/ECM NIC; Responder on usb0.",
+    "commands": [
+     "responder -I usb0 -wv"
+    ],
+    "caveats": "GATED. Same as TC-025 from the port-security angle. Authorized only.",
+    "auto": false
+   }
+  ],
+  "TC-077": [
+   {
+    "tool": "Powered USB hub + multiple devices",
+    "signature": null,
+    "applicability": "Concurrent/multiple-device handling.",
+    "connection": "Hub with HID + storage + NIC simultaneously.",
+    "commands": [
+     "lsusb   # confirm all enumerate; watch for resource/driver conflicts or policy that blocks extras"
+    ],
+    "caveats": "Tests whether a device-count/class policy exists. Read-only observation.",
+    "auto": false
+   }
+  ],
+  "TC-078": [
+   {
+    "tool": "USB mass storage",
+    "signature": null,
+    "applicability": "Read/write to external removable media.",
+    "connection": "Plug a FAT/exFAT USB stick.",
+    "commands": [
+     "# attempt to mount, read, and write a test file; note if mounting is blocked/read-only by policy"
+    ],
+    "caveats": "A device that freely mounts R/W removable media may allow data egress (finding).",
+    "auto": false
+   }
+  ],
+  "TC-079": [
+   {
+    "tool": "Isotope — pr0t31n (offline media analysis)",
+    "signature": null,
+    "applicability": "Check whether data written to USB storage is encrypted at rest.",
+    "connection": "Image the media, analyse offline.",
+    "commands": [
+     "# Isotope: entropy + format detection on the stored files/partition (LUKS/BitLocker/VeraCrypt headers vs cleartext)"
+    ],
+    "caveats": "Read-only offline analysis. Cleartext PHI on removable media = finding. Isotope never executes the sample.",
+    "auto": false
+   },
+   {
+    "tool": "cryptsetup / file",
+    "signature": null,
+    "applicability": "Identify the storage encryption scheme.",
+    "connection": "Linux host with the media attached (read-only mount).",
+    "commands": [
+     "sudo cryptsetup luksDump /dev/sdX   # LUKS?",
+     "file -s /dev/sdX1   # filesystem vs BitLocker/encrypted"
+    ],
+    "caveats": "Mount read-only; do not write to evidence media.",
+    "auto": false
+   }
+  ],
+  "TC-080": [
+   {
+    "tool": "USB-Ethernet adapter + nmap",
+    "signature": null,
+    "applicability": "Assess USB-to-Ethernet adapter behaviour + resulting network access.",
+    "connection": "Plug the USB NIC; it may bridge the device onto a new segment.",
+    "commands": [
+     "ip link; dhclient usbX",
+     "nmap -sn <new-subnet>   # what does the device now reach?"
+    ],
+    "caveats": "A USB NIC that bridges onto a trusted segment can bypass network controls (finding).",
+    "auto": false
+   }
+  ],
+  "TC-081": [
+   {
+    "tool": "USBGuard / policy inspection",
+    "signature": null,
+    "applicability": "Verify USB security controls cannot be downgraded/disabled.",
+    "connection": "On the device (if accessible) or via its admin UI.",
+    "commands": [
+     "usbguard list-rules; usbguard list-devices   # Linux allow-list policy",
+     "# attempt to add/relax a rule as a non-admin -> should be denied"
+    ],
+    "caveats": "Confirms the allow-list is enforced + not user-modifiable. Read-biased; any policy change must be authorized + reverted.",
+    "auto": false
+   }
+  ],
+  "TC-105": [
+   {
+    "tool": "tcpdump / Wireshark",
+    "signature": null,
+    "applicability": "Network traffic capture for analysis.",
+    "connection": "SPAN/TAP or local interface.",
+    "commands": [
+     "sudo tcpdump -i eth0 -w capture.pcap",
+     "# Wireshark for live/offline decode"
+    ],
+    "caveats": "Passive capture. A TAP/SPAN is non-intrusive; inline MITM is TC-110 (gated).",
+    "auto": false
+   },
+   {
+    "tool": "bettercap (active MITM)",
+    "signature": null,
+    "applicability": "ARP-MITM to position for capture where no SPAN exists.",
+    "connection": "On-segment.",
+    "commands": [
+     "sudo bettercap -iface eth0",
+     "> set arp.spoof.targets <ip>; arp.spoof on; net.sniff on"
+    ],
+    "caveats": "GATED. arp.spoof is active + disrupts — authorized only; prefer a passive TAP near clinical gear.",
+    "auto": false
+   }
+  ],
+  "TC-106": [
+   {
+    "tool": "Trawler — pr0t31n",
+    "signature": null,
+    "applicability": "Offline pcap analysis for cleartext creds/PHI + risky protocols.",
+    "connection": "Feed the captured pcap.",
+    "commands": [
+     "# Trawler: cleartext-protocol + credential + sensitive-data detectors over the pcap (Telnet/FTP/SMBv1/SNMP/HTTP creds, JA3)"
+    ],
+    "caveats": "Offline, read-only — safe near clinical networks. The preferred analysis path; see the trawler skill.",
+    "auto": false
+   },
+   {
+    "tool": "PCredz / ngrep",
+    "signature": null,
+    "applicability": "Pull credentials/patterns from a pcap.",
+    "connection": "Pcap file.",
+    "commands": [
+     "PCredz -f capture.pcap",
+     "ngrep -I capture.pcap -q 'PASS|USER|Authorization'"
+    ],
+    "caveats": "Offline. Cross-check hits in Wireshark for context.",
+    "auto": false
+   }
+  ],
+  "TC-107": [
+   {
+    "tool": "ssh-audit",
+    "signature": null,
+    "applicability": "SSH service config + crypto posture.",
+    "connection": "On-segment.",
+    "commands": [
+     "ssh-audit <ip>   # kex/cipher/MAC/host-key + CVE + policy grade"
+    ],
+    "caveats": "Read-only. Flags weak kex/ciphers + known OpenSSH CVEs.",
+    "auto": false
+   },
+   {
+    "tool": "nmap ssh2-enum-algos",
+    "signature": null,
+    "applicability": "Quick algorithm enumeration.",
+    "connection": "On-segment.",
+    "commands": [
+     "nmap -p22 --script ssh2-enum-algos,ssh-hostkey <ip>"
+    ],
+    "caveats": "Read-only.",
+    "auto": false
+   }
+  ],
+  "TC-108": [
+   {
+    "tool": "ssh-audit (SFTP underlying SSH)",
+    "signature": null,
+    "applicability": "SFTP transmission security = the SSH transport posture.",
+    "connection": "On-segment.",
+    "commands": [
+     "ssh-audit <ip>   # SFTP rides SSH; assess the same kex/cipher/MAC"
+    ],
+    "caveats": "Read-only. Confirm SFTP (not FTP/FTPS) + strong SSH crypto.",
+    "auto": false
+   }
+  ],
+  "TC-109": [
+   {
+    "tool": "nmap smb2-security-mode + Wireshark",
+    "signature": null,
+    "applicability": "SMB transmission security (signing/encryption).",
+    "connection": "On-segment.",
+    "commands": [
+     "nmap -p445 --script smb2-security-mode,smb2-capabilities <ip>",
+     "# Wireshark: is SMB3 encryption negotiated? SMBv1 present?"
+    ],
+    "caveats": "Read-only. SMBv1 or no signing/encryption = finding.",
+    "auto": false
+   }
+  ],
+  "TC-110": [
+   {
+    "tool": "bettercap (ARP spoof)",
+    "signature": null,
+    "applicability": "ARP/traffic-poisoning MITM resilience.",
+    "connection": "On-segment.",
+    "commands": [
+     "sudo bettercap -iface eth0",
+     "> set arp.spoof.targets <ip>; arp.spoof on"
+    ],
+    "caveats": "GATED / active + disruptive. Authorized bench/segment only. DAI/static-ARP/port-security resists this (the pass).",
+    "auto": false
+   },
+   {
+    "tool": "ettercap / arpspoof",
+    "signature": null,
+    "applicability": "Alternative ARP-poison MITM.",
+    "connection": "On-segment.",
+    "commands": [
+     "ettercap -T -M arp:remote /<ip>// /<gw>//",
+     "# or: arpspoof -i eth0 -t <ip> <gw>"
+    ],
+    "caveats": "GATED. Same disruption risk; never near live clinical traffic.",
+    "auto": false
+   }
+  ],
+  "TC-111": [
+   {
+    "tool": "HackRF + Universal Radio Hacker (URH)",
+    "signature": "hackrf",
+    "applicability": "Broadband survey + capture + demod of an unknown Sub-GHz signal.",
+    "connection": "HackRF One + antenna for the ISM band (315/433/868/915 MHz).",
+    "commands": [
+     "# URH: Spectrum Analyzer -> find the carrier; Record at that center freq",
+     "# or: hackrf_sweep -f 300:950 for a quick power survey"
+    ],
+    "caveats": "Passive. Pick the center freq from the sweep first; set sample rate >= 2x the signal bandwidth.",
+    "auto": true
+   },
+   {
+    "tool": "RTL-SDR + rtl_power / rtl_433",
+    "signature": "rtl_sdr",
+    "applicability": "Cheap survey + decode of common 433/868/915 MHz telemetry.",
+    "connection": "RTL-SDR dongle.",
+    "commands": [
+     "rtl_power -f 400M:450M:1k -i 10 scan.csv   # power heatmap",
+     "rtl_433 -f 433.92M   # auto-decode hundreds of ISM device protocols"
+    ],
+    "caveats": "rtl_433 covers many sensors out of the box; RTL-SDR is receive-only (no replay).",
+    "auto": false
+   },
+   {
+    "tool": "Flipper Zero (Sub-GHz)",
+    "signature": null,
+    "applicability": "Fast field survey + frequency analyzer.",
+    "connection": "Built-in CC1101 (300-348 / 387-464 / 779-928 MHz).",
+    "commands": [
+     "# Flipper UI: Sub-GHz -> Frequency Analyzer (hold near the remote) -> Read / Read RAW"
+    ],
+    "caveats": "CC1101 band-limited (not arbitrary); great for common remotes, not wideband survey.",
+    "auto": false
+   }
+  ],
+  "TC-112": [
+   {
+    "tool": "Universal Radio Hacker (URH)",
+    "signature": null,
+    "applicability": "Demodulate + decode the telemetry payload/framing.",
+    "connection": "HackRF/RTL-SDR capture loaded into URH.",
+    "commands": [
+     "# URH: Interpretation (set modulation ASK/FSK, bit length) -> Analysis (fields) -> decode payload"
+    ],
+    "caveats": "Determine modulation + symbol rate from the signal shape; URH auto-estimates then refine.",
+    "auto": false
+   },
+   {
+    "tool": "rtl_433 (-A analyzer)",
+    "signature": null,
+    "applicability": "Auto-identify + decode known device telemetry.",
+    "connection": "RTL-SDR.",
+    "commands": [
+     "rtl_433 -f 433.92M -A   # pulse analyzer dumps timing for unknown devices",
+     "rtl_433 -f 915M -F json"
+    ],
+    "caveats": "If rtl_433 lacks a decoder, -A gives the raw pulse model to build one.",
+    "auto": false
+   }
+  ],
+  "TC-113": [
+   {
+    "tool": "Universal Radio Hacker (URH)",
+    "signature": null,
+    "applicability": "Classify fixed-code vs rolling-code (KeeLoq/rolling) by diffing captures.",
+    "connection": "HackRF/RTL-SDR.",
+    "commands": [
+     "# capture several presses; URH Analysis: identical payload each press = FIXED code; incrementing/rolling = ROLLING"
+    ],
+    "caveats": "Rolling-code (KeeLoq/HCS) resists naive replay (the pass). Fixed-code is replayable (finding).",
+    "auto": false
+   },
+   {
+    "tool": "Flipper Zero",
+    "signature": null,
+    "applicability": "On-device fixed/rolling detection.",
+    "connection": "CC1101.",
+    "commands": [
+     "# Sub-GHz -> Read: Flipper flags known rolling-code protocols; repeated identical RAW = fixed"
+    ],
+    "caveats": "Flipper intentionally blocks rolling-code replay of car keys/etc. by default.",
+    "auto": false
+   }
+  ],
+  "TC-114": [
+   {
+    "tool": "Flipper Zero (Sub-GHz replay)",
+    "signature": null,
+    "applicability": "Replay a captured fixed-code Sub-GHz signal.",
+    "connection": "CC1101, within the allowed band.",
+    "commands": [
+     "# Sub-GHz -> Saved -> Send (replays the captured fixed-code frame)"
+    ],
+    "caveats": "GATED / transmit. Fixed-code only; rolling-code is blocked/ineffective. Authorized targets, legal band + power only.",
+    "auto": false
+   },
+   {
+    "tool": "HackRF (replay)",
+    "signature": "hackrf",
+    "applicability": "Replay an arbitrary captured waveform.",
+    "connection": "HackRF + antenna.",
+    "commands": [
+     "hackrf_transfer -t capture.iq -f 433920000 -s 2000000 -x 20"
+    ],
+    "caveats": "GATED. Transmits the raw IQ verbatim — mind frequency/power regulations; bench/scope only.",
+    "auto": false
+   },
+   {
+    "tool": "YARD Stick One (rfcat)",
+    "signature": "yardstick",
+    "applicability": "Replay decoded framing (not raw IQ).",
+    "connection": "YARD Stick One.",
+    "commands": [
+     "rfcat -r",
+     "d.setFreq(433920000); d.setMdmModulation(MOD_ASK_OOK); d.RFxmit(frame.decode('hex'))"
+    ],
+    "caveats": "GATED. Reconstructs the frame; good for OOK/ASK remotes. Bench only.",
+    "auto": false
+   }
+  ],
+  "TC-115": [
+   {
+    "tool": "HackRF (jamming test)",
+    "signature": "hackrf",
+    "applicability": "Assess Sub-GHz jamming susceptibility by transmitting noise/CW in-band.",
+    "connection": "HackRF + antenna, inside a shielded enclosure.",
+    "commands": [
+     "# transmit a noise/CW carrier on the device's frequency and observe loss of control",
+     "hackrf_transfer -t noise.iq -f 433920000 -s 8000000 -x 40"
+    ],
+    "caveats": "EXTREME CAUTION — jamming is illegal over the air and a DoS. SHIELDED ENCLOSURE ONLY, authorized. Confirms whether the device fails safe under RF loss.",
+    "auto": false
+   },
+   {
+    "tool": "YARD Stick One / Flipper (continuous TX)",
+    "signature": "yardstick",
+    "applicability": "Low-power in-band interference test.",
+    "connection": "Shielded enclosure.",
+    "commands": [
+     "# rfcat: d.setModeTX(); continuous carrier   OR Flipper Sub-GHz continuous TX"
+    ],
+    "caveats": "EXTREME CAUTION. Shielded, authorized only. Never radiate a jammer over the air.",
+    "auto": false
+   }
+  ],
+  "TC-116": [
+   {
+    "tool": "Z-Wave Zniffer (Silicon Labs)",
+    "signature": null,
+    "applicability": "Reference Z-Wave capture + network discovery.",
+    "connection": "Silicon Labs UZB/Zniffer dongle + Simplicity Studio / Zniffer app.",
+    "commands": [
+     "# Zniffer app: select region (EU 868.4 / US 908.4 MHz), start capture",
+     "# observe NodeIDs, HomeID, command classes"
+    ],
+    "caveats": "Region frequency must match the device. Passive. The de-facto tool for Z-Wave frame analysis.",
+    "auto": false
+   },
+   {
+    "tool": "EZ-Wave (HackRF + scapy-radio)",
+    "signature": "hackrf",
+    "applicability": "Open-source Z-Wave discovery/capture when no Zniffer is available.",
+    "connection": "HackRF One tuned to the regional Z-Wave frequency.",
+    "commands": [
+     "# gnuradio scapy-radio Z-Wave flowgraph at 908.42/868.42 MHz",
+     "python3 ezstumbler.py   # discover devices/HomeIDs"
+    ],
+    "caveats": "Setup is fiddly (GNU Radio + scapy-radio). Passive discovery; transmit features are gated.",
+    "auto": false
+   }
+  ],
+  "TC-117": [
+   {
+    "tool": "Z-Wave Zniffer (analysis)",
+    "signature": null,
+    "applicability": "Determine S0 vs S2 security class from the capture.",
+    "connection": "Zniffer dongle.",
+    "commands": [
+     "# in the capture: S0 = Security CC (0x98) with nonce exchange; S2 = Security 2 CC (0x9F)",
+     "# unencrypted command classes on a lock/sensor = finding"
+    ],
+    "caveats": "Read-only analysis. S0 is legacy (known nonce weaknesses); S2 is the current standard.",
+    "auto": false
+   },
+   {
+    "tool": "EZ-Wave",
+    "signature": null,
+    "applicability": "Open-source security-class inspection.",
+    "connection": "HackRF.",
+    "commands": [
+     "# decode the capture + classify S0/S2/unsecured per node"
+    ],
+    "caveats": "Confirm against a Zniffer capture when possible.",
+    "auto": false
+   }
+  ],
+  "TC-118": [
+   {
+    "tool": "EZ-Wave (HackRF transmit)",
+    "signature": "hackrf",
+    "applicability": "Z-Wave downgrade / replay demonstration.",
+    "connection": "HackRF at the regional frequency; isolated bench.",
+    "commands": [
+     "# replay a captured S0/unencrypted frame; attempt an S0-downgrade on an S2 node",
+     "python3 ezwave.py --replay capture.bin"
+    ],
+    "caveats": "GATED / transmit. Isolated bench only; never a live building mesh. S2 with proper key exchange resists downgrade (the pass).",
+    "auto": false
+   },
+   {
+    "tool": "YARD Stick One (rfcat)",
+    "signature": "yardstick",
+    "applicability": "Generic Sub-GHz replay for simple Z-Wave frames.",
+    "connection": "YARD Stick One at 908.4/868.4 MHz.",
+    "commands": [
+     "rfcat -r",
+     "d.setFreq(908420000); d.setMdmModulation(MOD_2FSK); d.RFxmit(frame)"
+    ],
+    "caveats": "GATED. rfcat replay works for simple framing; it does not handle S2 crypto. Bench only.",
+    "auto": false
+   }
+  ],
+  "TC-119": [
+   {
+    "tool": "HackRF + gr-lora / LoRa-SDR",
+    "signature": "hackrf",
+    "applicability": "Detect + capture LoRa chirp signals.",
+    "connection": "HackRF at the regional LoRa band (EU 868 / US 915 MHz).",
+    "commands": [
+     "# GNU Radio gr-lora_sdr flowgraph: set SF/BW/CR -> demod to PHYPayload",
+     "# find chirps in GQRX first (distinctive up-chirps)"
+    ],
+    "caveats": "Passive. You must know/guess SF + bandwidth (125/250/500 kHz) to demod. Chirp spread spectrum is visually distinctive.",
+    "auto": true
+   },
+   {
+    "tool": "LoRa gateway (SX1302/SX1301 HAT) sniffer",
+    "signature": null,
+    "applicability": "Capture LoRaWAN uplinks with a real concentrator.",
+    "connection": "RAK/IMST concentrator HAT on a Pi; packet-forwarder in listen mode.",
+    "commands": [
+     "# run the semtech packet forwarder / ChirpStack gateway bridge -> see raw uplinks",
+     "# lora-packet to decode PHYPayload"
+    ],
+    "caveats": "A concentrator hears all SF/channels at once — far better than SDR for LoRaWAN. Passive.",
+    "auto": false
+   }
+  ],
+  "TC-120": [
+   {
+    "tool": "lorawan analyzer + lora-packet",
+    "signature": null,
+    "applicability": "Assess LoRaWAN activation (OTAA vs ABP) + key security.",
+    "connection": "Captured PHYPayloads (from TC-119).",
+    "commands": [
+     "# lora-packet: decode Join-Request/Join-Accept; check OTAA (join) vs ABP (static keys)",
+     "# test default/known AppKey against the Join (offline)"
+    ],
+    "caveats": "ABP with shared/default keys = finding. OTAA with a unique AppKey is the pass. Never brute live network keys without authorization.",
+    "auto": false
+   },
+   {
+    "tool": "ChirpStack (network-server logs)",
+    "signature": null,
+    "applicability": "When you control/authorized the NS, review join + key provisioning.",
+    "connection": "ChirpStack admin.",
+    "commands": [
+     "# ChirpStack UI: device -> OTAA keys, frame logs, join history"
+    ],
+    "caveats": "Authorized NS access only. Confirms key uniqueness + join-nonce handling.",
+    "auto": false
+   }
+  ],
+  "TC-121": [
+   {
+    "tool": "lora-packet / lorawan-analyzer",
+    "signature": null,
+    "applicability": "Frame-counter + payload security (replay window, MIC).",
+    "connection": "Captured uplinks.",
+    "commands": [
+     "# decode FCnt across frames: no increment or reset-to-0 acceptance = replay risk",
+     "# verify MIC; confirm payload is FRMPayload-encrypted (AES) not cleartext"
+    ],
+    "caveats": "A device accepting a replayed FCnt (no 32-bit counter / no gap check) is a finding. Analysis-only.",
+    "auto": false
+   }
+  ],
+  "TC-122": [
+   {
+    "tool": "PC/SC + pcsc-tools (opensc)",
+    "signature": null,
+    "applicability": "Detect a contact smart card and fingerprint it by ATR.",
+    "connection": "ISO-7816 contact reader (USB CCID) or an NFC reader for contactless cards.",
+    "commands": [
+     "sudo systemctl start pcscd",
+     "pcsc_scan   # live insert/remove + ATR",
+     "opensc-tool -a   # ATR ; opensc-tool -n (card name)"
+    ],
+    "caveats": "ATR -> smartcard_list.txt maps to the card product. Contactless cards present via the same PC/SC stack on a PN532/ACR122U.",
+    "auto": false
+   },
+   {
+    "tool": "pyscard",
+    "signature": null,
+    "applicability": "Scriptable detection + ATR parsing for repeatable tests.",
+    "connection": "PC/SC reader.",
+    "commands": [
+     "python3 -c \"from smartcard.System import readers; r=readers(); c=r[0].createConnection(); c.connect(); print(bytes(c.getATR()).hex())\""
+    ],
+    "caveats": "Parse the ATR historical bytes for the card OS (JCOP/MULTOS/etc.).",
+    "auto": false
+   },
+   {
+    "tool": "Proxmark3 (contactless)",
+    "signature": "proxmark3",
+    "applicability": "For 13.56 MHz smart cards (ISO14443-4 / 7816 over NFC).",
+    "connection": "HF antenna.",
+    "commands": [
+     "pm3 --> hf 14a info   # ATS/ATR + applet hints",
+     "pm3 --> hf 14a apdu -s 00A4040000"
+    ],
+    "caveats": "Contactless only; contact cards need a CCID reader.",
+    "auto": true
+   }
+  ],
+  "TC-123": [
+   {
+    "tool": "opensc / scriptor (APDU)",
+    "signature": null,
+    "applicability": "Send ISO-7816 APDUs; probe SELECT/verify (CVM) behaviour.",
+    "connection": "PC/SC reader with the card inserted.",
+    "commands": [
+     "opensc-explorer   # interactive: select, read binary, get data",
+     "echo '00 A4 04 00 07 A0000000031010' | scriptor   # SELECT an AID (example: Visa)",
+     "opensc-tool -s 00:20:00:80:00   # VERIFY probe (watch SW1SW2)"
+    ],
+    "caveats": "Do NOT exhaust the PIN try counter — a VERIFY with wrong PIN decrements it and can brick the card (SW 63Cx -> 6983). Observe, don't brute.",
+    "auto": false
+   },
+   {
+    "tool": "pyscard / pyApduTool",
+    "signature": null,
+    "applicability": "Scripted APDU sequences + CVM/response-code analysis.",
+    "connection": "PC/SC reader.",
+    "commands": [
+     "python3 -c \"from smartcard.System import readers; c=readers()[0].createConnection(); c.connect(); print(c.transmit([0x00,0xA4,0x04,0x00]))\""
+    ],
+    "caveats": "Log SW1SW2 for each APDU. 9000=OK; 6A82=not found; 6982=security status; 69xx=CVM/state.",
+    "auto": false
+   }
+  ],
+  "TC-124": [
+   {
+    "tool": "GlobalPlatformPro (gp.jar)",
+    "signature": null,
+    "applicability": "Assess GlobalPlatform card-manager keys and lifecycle (ISD) on JavaCards.",
+    "connection": "PC/SC reader.",
+    "commands": [
+     "java -jar gp.jar --info          # ISD AID, lifecycle, key info",
+     "java -jar gp.jar --list          # installed applets + lifecycle states",
+     "# try DEFAULT test keys (404142...):",
+     "java -jar gp.jar --key 404142434445464748494a4b4c4d4e4f --list"
+    ],
+    "caveats": "Using default GP keys to authenticate proves weak key management. A wrong SCP auth attempt can increment a counter / lock the ISD — do not hammer it.",
+    "auto": false
+   }
+  ],
+  "TC-125": [
+   {
+    "tool": "CH341A programmer",
+    "signature": "ch341a",
+    "applicability": "Cheapest SPI-flash reader; SOIC8 clip. Auto-detected (ch341a).",
+    "connection": "SOIC8 test clip on the flash chip (pin-1 dot alignment); or in-circuit with the host CPU held in reset.",
+    "commands": [
+     "flashrom -p ch341a_spi -r dump1.bin",
+     "flashrom -p ch341a_spi -r dump2.bin   # read twice; sha256sum must match"
+    ],
+    "caveats": "Many CH341A clones drive 5V on the SPI lines — DANGEROUS for 3.3V flash; use a 3.3V-modded CH341A or a level shifter. In-circuit reads usually need the main CPU held in reset to avoid bus contention.",
+    "auto": false
+   },
+   {
+    "tool": "FT2232 / Tigard",
+    "signature": "ft2232",
+    "applicability": "3.3V-safe SPI reader via MPSSE. Auto-detected (ft2232).",
+    "connection": "Flash SCLK/MOSI/MISO/CS + GND + 3.3V to the clip, per the Tigard SPI header.",
+    "commands": [
+     "flashrom -p ft2232_spi:type=tigard,port=B -r dump1.bin"
+    ],
+    "caveats": "3.3V native (safe). Confirm port=B (Tigard SPI is on channel B).",
+    "auto": true
+   },
+   {
+    "tool": "Bus Pirate",
+    "signature": "buspirate",
+    "applicability": "Slow fallback SPI reader. Auto-detected (buspirate).",
+    "connection": "CLK/MOSI/MISO/CS to the flash; GND common; 3.3V.",
+    "commands": [
+     "flashrom -p buspirate_spi:dev=/dev/ttyUSB0,spispeed=1M -r dump1.bin"
+    ],
+    "caveats": "Slow; good for small flash, painful for large dumps.",
+    "auto": true
+   },
+   {
+    "tool": "Raspberry Pi 4B/5 SPI",
+    "signature": null,
+    "applicability": "Native 3.3V SPI master via spidev — manual Pi-only option.",
+    "connection": "3.3V ONLY. SCLK=GPIO11(pin23), MOSI=GPIO10(pin19), MISO=GPIO9(pin21), CE0=GPIO8(pin24), GND=pin25. Enable SPI (dtparam=spi=on).",
+    "commands": [
+     "flashrom -p linux_spi:dev=/dev/spidev0.0,spispeed=8000 -r dump1.bin   # spispeed in kHz"
+    ],
+    "caveats": "3.3V native (safe for 3.3V flash). In-circuit reads may need the host CPU held in reset. Enable /dev/spidev0.0 first.",
+    "auto": false
+   }
+  ],
+  "TC-126": [
+   {
+    "tool": "binwalk",
+    "signature": null,
+    "applicability": "First-pass unpack of an extracted firmware image.",
+    "connection": "Operates on the dump file off-target.",
+    "commands": [
+     "binwalk firmware.bin                 # signature map",
+     "binwalk -Me firmware.bin             # recursive extract (watch for zip-bombs)",
+     "binwalk -E firmware.bin              # entropy (flat ~1.0 = encrypted/compressed)"
+    ],
+    "caveats": "Run extraction in a sandbox/container; -Me executes extractors on untrusted data. High flat entropy = likely encrypted (stop and reassess).",
+    "auto": false
+   },
+   {
+    "tool": "unblob",
+    "signature": null,
+    "applicability": "More reliable modern extractor (handles many formats binwalk misses).",
+    "connection": "Off-target file.",
+    "commands": [
+     "unblob firmware.bin -e extracted/",
+     "# then sweep the rootfs:",
+     "grep -rniE 'password|api[_-]?key|BEGIN .*PRIVATE KEY' extracted/"
+    ],
+    "caveats": "unblob is containerised-friendly; prefer it when binwalk's extraction is incomplete.",
+    "auto": false
+   },
+   {
+    "tool": "FACT (Firmware Analysis and Comparison Toolkit)",
+    "signature": null,
+    "applicability": "Deep automated analysis + CVE/credential correlation at scale.",
+    "connection": "Upload the image to a FACT instance.",
+    "commands": [
+     "# FACT web UI: upload firmware.bin -> run full plugin set -> review found creds, certs, CVEs, crypto material"
+    ],
+    "caveats": "Heavyweight; run on a dedicated analysis host, not the engagement laptop.",
+    "auto": false
+   }
+  ],
+  "TC-127": [
+   {
+    "tool": "FTDI FT232RL breakout",
+    "signature": null,
+    "applicability": "Preferred USB-serial adapter; genuine FTDI, stable on Linux. Auto-detected (ftdi_serial).",
+    "connection": "SET THE JUMPER TO 3.3V first (unless the console is 5V). Target TX->adapter RX, target RX->adapter TX, GND->GND. Do NOT connect VCC.",
+    "commands": [
+     "# find the device:",
+     "dmesg | tail -n5   # -> /dev/ttyUSB0",
+     "minicom -D /dev/ttyUSB0 -b 115200   # try 115200,57600,38400,9600",
+     "# or: screen /dev/ttyUSB0 115200"
+    ],
+    "caveats": "Cross TX/RX. Confirm the console voltage with a multimeter (3.3V typical, sometimes 1.8V -> needs a level shifter). Leave VCC unconnected.",
+    "auto": false
+   },
+   {
+    "tool": "CP210x (Silicon Labs) adapter",
+    "signature": "cp210x",
+    "applicability": "Common USB-serial adapter; reliable cp210x kernel driver. Auto-detected (cp210x).",
+    "connection": "Same wiring as FTDI: TX<->RX crossed, GND common, no VCC; set 3.3V.",
+    "commands": [
+     "minicom -D /dev/ttyUSB0 -b 115200"
+    ],
+    "caveats": "Some CP2102 clones are fixed-3.3V logic — verify against the target voltage.",
+    "auto": false
+   },
+   {
+    "tool": "CH340 adapter",
+    "signature": "ch340",
+    "applicability": "Cheap USB-serial; ch341 kernel driver. Auto-detected (ch340).",
+    "connection": "Same wiring; confirm the 3.3V/5V jumper or pin.",
+    "commands": [
+     "minicom -D /dev/ttyUSB0 -b 115200"
+    ],
+    "caveats": "Clone quality varies; some CH340 boards drive 5V logic by default — check before connecting a 3.3V console.",
+    "auto": false
+   },
+   {
+    "tool": "PL2303 adapter",
+    "signature": "pl2303",
+    "applicability": "Older USB-serial; pl2303 driver. Auto-detected (pl2303).",
+    "connection": "Same wiring; set 3.3V.",
+    "commands": [
+     "minicom -D /dev/ttyUSB0 -b 115200"
+    ],
+    "caveats": "Counterfeit PL2303HX chips are blocked by recent Windows drivers and flaky on Linux; prefer FTDI/CP210x if available.",
+    "auto": true
+   },
+   {
+    "tool": "Raspberry Pi 4B/5 GPIO UART",
+    "signature": null,
+    "applicability": "Manual option when you have only a Pi; also useful inline on a Pi appliance. Native 3.3V UART.",
+    "connection": "3.3V ONLY. Pi TXD=GPIO14(pin8) -> target RX, Pi RXD=GPIO15(pin10) -> target TX, GND=pin6. Enable the UART and free it from the Linux console first.",
+    "commands": [
+     "# enable UART, disable the login console on it (raspi-config / remove console=serial0 from cmdline.txt)",
+     "minicom -D /dev/serial0 -b 115200   # Pi 5/4: /dev/ttyAMA0 or /dev/serial0"
+    ],
+    "caveats": "3.3V only. Disable the Pi's own serial-console getty on that UART or it will fight your session. Pi TX->target RX (crossed).",
+    "auto": false
+   }
+  ],
+  "TC-128": [
+   {
+    "tool": "dcmtk (echoscu)",
+    "signature": null,
+    "applicability": "Unauthenticated DICOM association test (C-ECHO verification).",
+    "connection": "On-segment, DICOM port (104/11112).",
+    "commands": [
+     "echoscu -v -aec <CALLED_AE> -aet <CALLING_AE> <ip> 104"
+    ],
+    "caveats": "Read-only verification. A successful C-ECHO from an arbitrary AE title = no association-level auth (finding).",
+    "auto": false
+   },
+   {
+    "tool": "pynetdicom",
+    "signature": null,
+    "applicability": "Scriptable C-ECHO.",
+    "connection": "DICOM port.",
+    "commands": [
+     "python3 -c \"from pynetdicom import AE; from pynetdicom.sop_class import Verification; ae=AE(ae_title=b'TEST'); ae.add_requested_context(Verification); assoc=ae.associate('<ip>',104,ae_title=b'<AEC>'); print(assoc.is_established); assoc.release()\""
+    ],
+    "caveats": "Read-only. Same finding logic; easy to script AE-title guessing.",
+    "auto": false
+   }
+  ],
+  "TC-129": [
+   {
+    "tool": "dcmtk (findscu)",
+    "signature": null,
+    "applicability": "Unauthenticated patient query (C-FIND).",
+    "connection": "DICOM port, after a successful association.",
+    "commands": [
+     "findscu -v -S -k 0008,0052=STUDY -k 0010,0010 -aec <AEC> -aet <AET> <ip> 104"
+    ],
+    "caveats": "GATED-PHI. A C-FIND returning patient data to an unauthenticated AE is a confidentiality finding; handle any returned PHI per data rules, lab/authorized units only.",
+    "auto": false
+   },
+   {
+    "tool": "pynetdicom",
+    "signature": null,
+    "applicability": "Scriptable C-FIND with query keys.",
+    "connection": "DICOM port.",
+    "commands": [
+     "# pynetdicom PatientRootQueryRetrieveInformationModelFind with a Dataset of query keys"
+    ],
+    "caveats": "GATED-PHI. Same handling.",
+    "auto": false
+   }
+  ],
+  "TC-130": [
+   {
+    "tool": "netcat + MLLP framing",
+    "signature": null,
+    "applicability": "Unauthenticated cleartext MLLP listener test.",
+    "connection": "On-segment, MLLP port (2575/6661).",
+    "commands": [
+     "# MLLP wraps a message in VT (0x0B) ... FS CR (0x1C 0x0D):",
+     "printf '\\x0bMSH|^~\\\\&|TEST...\\x1c\\x0d' | nc <ip> 2575"
+    ],
+    "caveats": "GATED. Confirms the listener accepts unauthenticated cleartext HL7. Use a benign test message; injection to a real engine is MED-HL7-03 (lab).",
+    "auto": false
+   },
+   {
+    "tool": "hl7apy (Python)",
+    "signature": null,
+    "applicability": "Build + send well-formed HL7 over MLLP.",
+    "connection": "MLLP port.",
+    "commands": [
+     "# hl7apy: build an MSH/PID message; send via an MLLP client socket"
+    ],
+    "caveats": "GATED. Lab engine only for any injection.",
+    "auto": false
+   }
+  ],
+  "TC-131": [
+   {
+    "tool": "curl + testssl",
+    "signature": null,
+    "applicability": "FHIR API transport + SMART configuration.",
+    "connection": "HTTPS to the FHIR base URL.",
+    "commands": [
+     "curl -s https://<base>/metadata | jq '.rest[].security'   # CapabilityStatement",
+     "curl -s https://<base>/.well-known/smart-configuration | jq",
+     "testssl.sh https://<base>"
+    ],
+    "caveats": "Read-only. Checks TLS posture + whether SMART/OAuth is declared + enforced.",
+    "auto": false
+   },
+   {
+    "tool": "AuthProbe — pr0t31n",
+    "signature": null,
+    "applicability": "Detect/fingerprint the FHIR auth stack (OAuth/SMART/Bearer).",
+    "connection": "FHIR base URL.",
+    "commands": [
+     "# AuthProbe (passive detection): identifies the auth method + login/token endpoints"
+    ],
+    "caveats": "Detection is passive HTTP. Do not pass --username/--password unless credential validation is authorized. See authprobe skill.",
+    "auto": false
+   }
+  ],
+  "TC-132": [
+   {
+    "tool": "curl (BOLA probe)",
+    "signature": null,
+    "applicability": "Unauthenticated FHIR resource read (BOLA).",
+    "connection": "FHIR base URL.",
+    "commands": [
+     "curl -s https://<base>/Patient/<id>   # no Authorization header",
+     "curl -s https://<base>/Patient?_count=1"
+    ],
+    "caveats": "GATED-PHI. A 200 with patient data and no token = critical BOLA finding; handle any PHI per data rules. Lab/authorized.",
+    "auto": false
+   },
+   {
+    "tool": "Siphon — pr0t31n",
+    "signature": null,
+    "applicability": "Orchestrated API testing incl. BOLA across resources.",
+    "connection": "FHIR base URL + any provided token.",
+    "commands": [
+     "# Siphon: OWASP API Top-10 incl. BOLA/BFLA against the FHIR endpoints"
+    ],
+    "caveats": "GATED. Sends live attack traffic — scope + authorize. See the siphon skill.",
+    "auto": false
+   }
+  ],
+  "TC-135": [
+   {
+    "tool": "BlueZ (hcitool/sdptool/bluetoothctl)",
+    "signature": null,
+    "applicability": "BR/EDR inquiry scan + SDP service enumeration.",
+    "connection": "Any BlueZ Bluetooth adapter (built-in or CSR/BCM USB dongle).",
+    "commands": [
+     "sudo hciconfig hci0 up",
+     "hcitool inq   # or: bluetoothctl -> scan on",
+     "sdptool browse <BDADDR>   # service records + RFCOMM channels"
+    ],
+    "caveats": "hcitool is deprecated on newer BlueZ — use bluetoothctl 'devices'/'info'. Inquiry misses non-discoverable devices (try known-BDADDR SDP).",
+    "auto": false
+   },
+   {
+    "tool": "btscanner / redfang",
+    "signature": null,
+    "applicability": "Enumerate + brute non-discoverable BDADDRs.",
+    "connection": "BlueZ adapter.",
+    "commands": [
+     "btscanner   # ncurses inquiry + info",
+     "fang -r 00:11:22:00:00:00-00:11:22:FF:FF:FF   # brute hidden BDADDR range"
+    ],
+    "caveats": "redfang brute is slow + noisy; use only with an address-range hint.",
+    "auto": false
+   },
+   {
+    "tool": "Aether-B — pr0t31n",
+    "signature": null,
+    "applicability": "Orchestrated BR/EDR discovery + service enum.",
+    "connection": "BlueZ adapter.",
+    "commands": [],
+    "caveats": "Discovery/enum is passive-leaning. Phase flags: aether skill.",
+    "auto": false
+   }
+  ],
+  "TC-136": [
+   {
+    "tool": "SEGGER J-Link",
+    "signature": "jlink",
+    "applicability": "Preferred USB probe; broad SoC support, fast, reliable. Auto-detected by Gearbox (HW_SIGNATURES jlink).",
+    "connection": "JTAG: TCK/TMS/TDI/TDO + GND to the target debug pads; tie VTref to target I/O voltage (do NOT power the target from the probe). SWD: SWCLK/SWDIO/GND.",
+    "commands": [
+     "openocd -f interface/jlink.cfg -f target/<soc>.cfg -c 'init; scan_chain; exit'",
+     "openocd -f interface/jlink.cfg -f target/<soc>.cfg -c 'init; dap info 0; targets; halt; exit'"
+    ],
+    "caveats": "Set VTref to the measured target voltage first. A target cfg is needed for dap/halt/memory ops (scan_chain works without one).",
+    "auto": true
+   },
+   {
+    "tool": "ST-Link V2/V2.1/V3",
+    "signature": "stlink",
+    "applicability": "Cheap, ubiquitous; SWD-primary (ideal for Cortex-M SWD, limited raw JTAG). Auto-detected (stlink).",
+    "connection": "SWD: SWCLK/SWDIO/GND/(nRST); 3.3V reference on the target side.",
+    "commands": [
+     "openocd -f interface/stlink.cfg -f target/<soc>.cfg -c 'init; dap info 0; targets; halt; exit'"
+    ],
+    "caveats": "ST-Link speaks SWD best; for wide multi-TAP JTAG chains prefer J-Link/FT2232.",
+    "auto": true
+   },
+   {
+    "tool": "FT2232 / Tigard",
+    "signature": "ft2232",
+    "applicability": "Flexible FTDI MPSSE probe; JTAG+SWD, 3.3V-safe. Auto-detected (ft2232).",
+    "connection": "Wire per the FTDI layout cfg (Tigard labels its JTAG/SWD header); GND common.",
+    "commands": [
+     "openocd -f interface/ftdi/tigard.cfg -f target/<soc>.cfg -c 'init; scan_chain; exit'"
+    ],
+    "caveats": "Use the correct ftdi layout cfg for your board (tigard.cfg, or a custom ftdi/*.cfg) or the pins won't map.",
+    "auto": true
+   },
+   {
+    "tool": "Bus Pirate",
+    "signature": "buspirate",
+    "applicability": "Last-resort USB probe when nothing else is present. Auto-detected (buspirate).",
+    "connection": "CLK/MOSI/MISO/CS mapped to TCK/TDI/TDO/TMS per the buspirate.cfg; GND common.",
+    "commands": [
+     "openocd -f interface/buspirate.cfg -c 'adapter speed 100' -c 'init; scan_chain; exit'"
+    ],
+    "caveats": "Very slow (~kHz). Needs recent Bus Pirate firmware. Fine for a presence/IDCODE check, painful for dumps.",
+    "auto": true
+   },
+   {
+    "tool": "Raspberry Pi 4B/5 GPIO (no USB probe)",
+    "signature": null,
+    "applicability": "Automated FALLBACK: used by Gearbox only when running ON a Pi 4B/5 with no USB probe attached. Also the manual option when you have only a Pi.",
+    "connection": "3.3V ONLY. BCM pinout: TCK=GPIO11(pin23) TMS=GPIO25(pin22) TDI=GPIO10(pin19) TDO=GPIO9(pin21) TRST=GPIO7(pin26) SRST=GPIO24(pin18) GND=pin20/25.",
+    "commands": [
+     "# Pi 5 (linuxgpiod, RP1 -> gpiochip4):",
+     "openocd -f <generated openocd_rpi_gpio.cfg> -c 'init; scan_chain; exit'",
+     "# Pi 4 uses bcm2835gpio (peripheral_base 0xFE000000) — Gearbox generates the right driver per model."
+    ],
+    "caveats": "3.3V only — never wire a 5V target to Pi GPIO. Pi 5 GPIOs are behind the RP1 (use linuxgpiod, verify gpiochip4; bcm2835gpio does NOT work on Pi 5). ~100 kHz, slow. Confirm the target is wired to these exact pins before trusting a negative result.",
+    "auto": false
+   }
+  ],
+  "TC-137": [
+   {
+    "tool": "JTAGulator",
+    "signature": null,
+    "applicability": "Primary tool for discovering an UNKNOWN debug header: brute-forces TCK/TMS/TDI/TDO (and UART) across candidate pins. Requires acquisition (not auto-driven).",
+    "connection": "Connect all candidate header pins to the JTAGulator channels; set target voltage on the JTAGulator (measure first).",
+    "commands": [
+     "# On the JTAGulator serial console:",
+     "set target voltage (V)",
+     "run JTAG IDCODE scan (I)",
+     "run BYPASS scan (B)",
+     "run UART scan (U) if console suspected"
+    ],
+    "caveats": "Set the target voltage correctly or you can damage the target. JTAGulator finds the pins; then switch to a J-Link/ST-Link/Pi-GPIO probe to assess.",
+    "auto": false
+   },
+   {
+    "tool": "Raspberry Pi 4B/5 GPIO (known pins only)",
+    "signature": null,
+    "applicability": "Usable for pinout CONFIRMATION once candidate pins are known — not for brute-forcing unknown headers.",
+    "connection": "Wire the suspected TCK/TMS/TDI/TDO to the standard Pi JTAG pins (see the JTAG variant), 3.3V only.",
+    "commands": [
+     "openocd -f <generated openocd_rpi_gpio.cfg> -c 'init; scan_chain; exit'  # non-empty chain confirms the mapping"
+    ],
+    "caveats": "Cannot practically brute an unknown header (too many permutations by hand). Use after a JTAGulator or logic-analyzer narrows the pins.",
+    "auto": false
+   },
+   {
+    "tool": "Multimeter + logic analyzer (assist)",
+    "signature": null,
+    "applicability": "Narrow candidates before any active probe: GND by continuity, Vtarget on power rails, and clock/activity on a logic analyzer.",
+    "connection": "Multimeter probes for continuity/voltage; logic-analyzer clips on candidate pins while the target boots.",
+    "commands": [
+     "# identify GND (continuity to chassis/known GND), measure I/O voltage, watch for a free-running clock on TCK candidates"
+    ],
+    "caveats": "Characterization only; does not assess the port. Feeds the pin map to JTAGulator/Pi-GPIO.",
+    "auto": false
+   }
+  ],
+  "TC-156": [
+   {
+    "tool": "Digital calipers + USB microscope",
+    "signature": null,
+    "applicability": "Classify the header family by pitch/rows before touching it.",
+    "connection": "None — measure.",
+    "commands": [
+     "# 2.54 mm 2x10 = ARM-20; 1.27 mm 2x5 = Cortex-10; 1.27 mm 2x7 = STDC14; 2.54 mm 2x7 = ARM-14/TI-14; 0.635 mm 2x19 = Mictor-38",
+     "# cross-check against ~/references/interface-pinout-reference.html"
+    ],
+    "caveats": "Fine-pitch (1.27 mm/0.635 mm) needs a matching clip/cable; do not force a 2.54 mm probe.",
+    "auto": false
+   },
+   {
+    "tool": "Multimeter",
+    "signature": null,
+    "applicability": "Finds GND and the VTref rail so you drive the port at the right level.",
+    "connection": "Board unpowered: continuity from each pin to the ground plane. Board powered: each pin to GND.",
+    "commands": [
+     "# GND = continuity to shield/plane (unpowered)",
+     "# VTref = the steady MCU-supply pin (powered): 1.8 / 3.3 / 5 V -> set the probe to match"
+    ],
+    "caveats": "Observation-first: confirm VTref + GND before any probe drives a pin.",
+    "auto": false
+   },
+   {
+    "tool": "JTAGulator",
+    "signature": null,
+    "applicability": "When the header is unlabeled/non-standard, discover which pins are TCK/TMS/TDI/TDO.",
+    "connection": "All candidate pins to JTAGulator channels; set target voltage to the measured VTref.",
+    "commands": [
+     "# JTAGulator menu: 'J' (IDCODE scan) / 'B' (BYPASS scan) -> reports the JTAG pinout"
+    ],
+    "caveats": "Set target voltage first; a mismatch can damage the DUT.",
+    "auto": false
+   }
+  ],
+  "TC-157": [
+   {
+    "tool": "SEGGER J-Link + OpenOCD",
+    "signature": "jlink",
+    "applicability": "Fastest way to confirm SWD vs JTAG and read the DP architecture.",
+    "connection": "Wire per the identified pinout; VTref to target I/O voltage.",
+    "commands": [
+     "openocd -f interface/jlink.cfg -c 'transport select swd' -f target/<soc>.cfg -c 'init; dap info 0; exit'",
+     "openocd -f interface/jlink.cfg -c 'transport select jtag' -c 'adapter speed 100' -c 'init; scan_chain; exit'"
+    ],
+    "caveats": "If SWD DPIDR reads but JTAG scan is empty, it is SWD-only (SWJ-DP may allow the switch). SWO/TRACECLK pins indicate trace support.",
+    "auto": true
+   },
+   {
+    "tool": "Logic analyzer",
+    "signature": null,
+    "applicability": "Passive classification of wire mode without driving the bus.",
+    "connection": "Probe the candidate debug pins + GND.",
+    "commands": [
+     "sigrok-cli -d fx2lafw --samples 5M -o dbg.sr",
+     "# 2 wires toggling (clk+bidir data) = SWD; 4-5 wires (TCK/TMS/TDI/TDO[/nTRST]) = JTAG; extra TRACECLK/TRACEDATA = trace"
+    ],
+    "caveats": "Read-only identification; no writes or halts at this stage.",
+    "auto": false
+   }
+  ],
+  "TC-158": [
+   {
+    "tool": "OpenOCD (any adapter)",
+    "signature": null,
+    "applicability": "Standard IDCODE read + decode.",
+    "connection": "Per the resolved JTAG pinout.",
+    "commands": [
+     "openocd -f interface/<adapter>.cfg -c 'transport select jtag' -c 'adapter speed 100' -c 'init; scan_chain; exit'",
+     "# decode each 32-bit IDCODE: bit0=1; bits1-11 JEDEC mfr (JEP106); bits12-27 part; bits28-31 version"
+    ],
+    "caveats": "Multiple TAPs = a daisy chain; record order + IRLEN. Map the JEP106 code to the manufacturer.",
+    "auto": false
+   },
+   {
+    "tool": "UrJTAG",
+    "signature": null,
+    "applicability": "Alternative with a built-in part database.",
+    "connection": "Per pinout via FT2232/other supported cable.",
+    "commands": [
+     "jtag",
+     "> cable ft2232 vid=0x0403 pid=0x6010",
+     "> detect   # prints IDCODE + matched part from the BSDL/part DB"
+    ],
+    "caveats": "Needs a UrJTAG-supported cable; the part DB may miss newer silicon — fall back to manual JEP106 decode.",
+    "auto": false
+   }
+  ],
+  "TC-159": [
+   {
+    "tool": "Raspberry Pi 4B/5 GPIO UART",
+    "signature": null,
+    "applicability": "Zero-cost identification on 3.3 V TTL headers; also the console client once identified.",
+    "connection": "GPIO15/pin10 (RXD) to the candidate TX pad, common GND. Leave Pi TX disconnected while sniffing.",
+    "commands": [
+     "sudo raspi-config  # enable serial hardware, disable login shell",
+     "for b in 115200 57600 38400 19200 9600; do echo \"== $b ==\"; timeout 3 picocom -b $b /dev/serial0; done",
+     "# or watch idle levels to find TX (idles high, bursts at boot):",
+     "gpiomon -b 0 15"
+    ],
+    "caveats": "3.3 V only. A 5 V or RS-232 line will damage the Pi — meter the level first. Only RX is needed to identify.",
+    "auto": false
+   },
+   {
+    "tool": "USB-TTL adapter (FTDI FT232 / CP2102 / CH340)",
+    "signature": "ch340",
+    "applicability": "Most common field method; plug-and-play /dev/ttyUSB0.",
+    "connection": "Adapter GND->target GND, adapter RX->target TX. Set the adapter jumper to 3.3 V (or match measured VTref).",
+    "commands": [
+     "dmesg | tail  # confirm /dev/ttyUSB0",
+     "for b in 115200 57600 38400 19200 9600; do echo == $b ==; timeout 3 cat <(stty -F /dev/ttyUSB0 $b raw; cat /dev/ttyUSB0); done",
+     "picocom -b 115200 /dev/ttyUSB0"
+    ],
+    "caveats": "FT232 defaults to 3.3 V/5 V by the VCCIO pin or a jumper — verify before wiring. Garbled output at a wrong baud looks like noise; step the rate.",
+    "auto": true
+   },
+   {
+    "tool": "Logic analyzer (Saleae / FX2 + sigrok)",
+    "signature": null,
+    "applicability": "Best for unknown baud/framing — measures the bit period directly, no guessing.",
+    "connection": "Probe the candidate TX pad + GND; capture during a reboot for the chattiest trace.",
+    "commands": [
+     "sigrok-cli -d fx2lafw --samples 5M -o uart.sr",
+     "# auto-decode: try common bauds, read the shortest pulse = 1 bit",
+     "sigrok-cli -i uart.sr -P uart:baudrate=115200:rx=0 -A uart",
+     "# measured baud = 1 / shortest_pulse_width"
+    ],
+    "caveats": "Baud = 1/(narrowest pulse). Confirm idle-high (UART) vs idle-low (inverted/RS-232). PulseView gives the same decode in a GUI.",
+    "auto": false
+   },
+   {
+    "tool": "JTAGulator",
+    "signature": null,
+    "applicability": "Brute-forces TX/RX/GND assignment and baud on an unknown multi-pad header.",
+    "connection": "Wire every candidate pad to JTAGulator channels; set target voltage.",
+    "commands": [
+     "# serial over USB to the JTAGulator, then its menu:",
+     "# 'U' UART scan -> set target voltage -> it reports channel+baud on readable ASCII"
+    ],
+    "caveats": "Set the target-voltage menu to the measured VTref FIRST. Finds the pinout; then switch to a USB-TTL/Pi to actually talk.",
+    "auto": false
+   }
+  ],
+  "TC-160": [
+   {
+    "tool": "USB microscope + part-number lookup",
+    "signature": null,
+    "applicability": "Non-contact identification from the package marking.",
+    "connection": "None — photograph the chip top marking.",
+    "commands": [
+     "# read the marking: W25Q=Winbond, MX25=Macronix, GD25=GigaDevice, EN25=Eon, 25L=ISSI; the number encodes density (e.g. 128 = 128 Mbit)",
+     "# cross-check package: SOIC-8 150/208-mil, WSON-8, SOIC-16"
+    ],
+    "caveats": "Re-marked/obscured chips exist; confirm density electronically with flashrom --probe before trusting the label.",
+    "auto": false
+   },
+   {
+    "tool": "flashrom (in-circuit probe)",
+    "signature": null,
+    "applicability": "Electronic ID — reads the chip's JEDEC ID even with no legible marking.",
+    "connection": "SPI clip to the flash (board OFF / CPU held in reset); WP#/HOLD# high.",
+    "commands": [
+     "flashrom -p linux_spi:dev=/dev/spidev0.0,spispeed=1000   # prints detected chip(s) by JEDEC ID",
+     "flashrom -p ch341a_spi   # if using a CH341A programmer"
+    ],
+    "caveats": "Ambiguous auto-detect lists several compatibles — pick the exact density/part with -c on the read. Power the board off first.",
+    "auto": false
+   }
+  ],
+  "TC-161": [
+   {
+    "tool": "Multimeter",
+    "signature": null,
+    "applicability": "First step — distinguishes TTL vs true RS-232 and finds the signalling pins without powering anything you shouldn't.",
+    "connection": "Black probe to shell/GND. Board powered, measure each DB9 pin to GND.",
+    "commands": [
+     "# idle TX: RS-232 sits at -5..-15 V; TTL 'DB9' sits at +3.3/+5 V; RS-422/485 is differential ~0 V common-mode",
+     "# pin 5 = GND on a standard DE-9 RS-232; pins 2(RXD)/3(TXD) carry data"
+    ],
+    "caveats": "A negative idle voltage = real RS-232 (needs a MAX3232 before any TTL device/Pi). Never wire a 3.3 V adapter to an RS-232 line.",
+    "auto": false
+   },
+   {
+    "tool": "USB-RS232 adapter (true ±12 V, e.g. FTDI US232R)",
+    "signature": null,
+    "applicability": "For confirmed RS-232-level DB9 console ports.",
+    "connection": "Null-modem or straight cable per DTE/DCE; GND first.",
+    "commands": [
+     "picocom -b 9600 /dev/ttyUSB0   # step bauds as in TC-159",
+     "# swap TX/RX (null-modem) if no response"
+    ],
+    "caveats": "TTL 'DB9' headers are NOT RS-232 — using a ±12 V adapter on a TTL pin can damage it. Confirm levels with the multimeter first.",
+    "auto": false
+   },
+   {
+    "tool": "Oscilloscope",
+    "signature": null,
+    "applicability": "Resolves ambiguous cases (RS-422/485 differential, non-standard levels).",
+    "connection": "Probe suspected signal pin + GND; trigger on the boot burst.",
+    "commands": [
+     "# single-ended swing to -12 V = RS-232; 0..3.3/5 V = TTL; ~±2 V differential across a pair = RS-422/485"
+    ],
+    "caveats": "RS-485 is half-duplex on one differential pair (A/B); RS-422 is full-duplex (two pairs). Both need a transceiver, not a plain UART.",
+    "auto": false
+   }
+  ],
+  "TC-164": [
+   {
+    "tool": "Multimeter + logic analyzer",
+    "signature": null,
+    "applicability": "TC-164 is pre-connection characterization: identify SDA/SCL, pull-up presence/value, and bus voltage before any master drives the bus.",
+    "connection": "Multimeter for GND/voltage/pull-up resistance; logic-analyzer clips on candidate SDA/SCL while the device boots.",
+    "commands": [
+     "# measure I/O voltage; confirm ~2.2k-10k pull-ups to Vdd on two lines; watch for START/STOP + ACKs on the analyzer"
+    ],
+    "caveats": "Characterization only. Feeds the bus parameters to the I2C master you pick for TC-165/166.",
+    "auto": false
+   },
+   {
+    "tool": "Raspberry Pi 4B/5 native I2C",
+    "signature": null,
+    "applicability": "Preferred for i2c-tools (i2cdetect/i2cdump): exposes a real /dev/i2c bus. Manual Pi-only option; native 3.3V.",
+    "connection": "3.3V ONLY. SDA=GPIO2(pin3), SCL=GPIO3(pin5), GND=pin6. Pi has on-board pull-ups; add none if the bus already has them. Enable I2C (dtparam=i2c_arm=on).",
+    "commands": [
+     "i2cdetect -y 1",
+     "i2cdump -y 1 0x50",
+     "eeprog -x -r 0:0x100 /dev/i2c-1 0x50   # EEPROM read (read-only)"
+    ],
+    "caveats": "3.3V only. Read-only: i2cdetect uses safe quick-write by default (-y 1); avoid i2cset on a live bus. Do NOT double-up pull-ups.",
+    "auto": false
+   },
+   {
+    "tool": "CH341A (I2C mode)",
+    "signature": "ch341a",
+    "applicability": "I2C master via the ch341 chip; needs the out-of-tree i2c-ch341-usb driver to appear as /dev/i2c-N. Auto-detected as hardware (ch341a).",
+    "connection": "SDA/SCL/GND to the bus; 3.3V (watch the 5V-clone caveat).",
+    "commands": [
+     "# with i2c-ch341-usb loaded: i2cdetect -y <N>; i2cdump -y <N> 0x50",
+     "# otherwise use CH341 vendor software / python-ch341"
+    ],
+    "caveats": "Driver is out-of-tree (build i2c-ch341-usb). 5V-clone CH341A boards endanger 3.3V buses — level-shift. A CP2112 (HID, not owned) would be the clean in-tree option.",
+    "auto": false
+   },
+   {
+    "tool": "FT2232 / Tigard (I2C)",
+    "signature": "ft2232",
+    "applicability": "I2C via MPSSE using pyftdi (not the kernel i2c-tools path). Auto-detected (ft2232).",
+    "connection": "SCL/SDA/GND per the Tigard I2C header; 3.3V.",
+    "commands": [
+     "python3 -c 'from pyftdi.i2c import I2cController; c=I2cController(); c.configure(\"ftdi://ftdi:2232/2\"); print([hex(a) for a in c.scan()])'"
+    ],
+    "caveats": "Uses pyftdi, not i2cdetect. 3.3V-safe. Good when you already have a Tigard/FT2232.",
+    "auto": true
+   },
+   {
+    "tool": "Bus Pirate (I2C mode)",
+    "signature": "buspirate",
+    "applicability": "I2C via the Bus Pirate's own macro mode or pyBusPirate. Auto-detected (buspirate).",
+    "connection": "CLK=SCL, MOSI=SDA, GND; 3.3V; enable on-board pull-ups only if the bus lacks them.",
+    "commands": [
+     "# Bus Pirate terminal: m -> I2C -> (1) scan with the (0xNN) search macro",
+     "# or flashrom for I2C EEPROMs where supported"
+    ],
+    "caveats": "Own CLI, not i2c-tools. Slow. Enable pull-ups carefully.",
+    "auto": true
+   }
+  ],
+  "TC-165": [
+   {
+    "tool": "Raspberry Pi 4B/5 native I2C",
+    "signature": null,
+    "applicability": "Preferred for i2c-tools (i2cdetect/i2cdump): exposes a real /dev/i2c bus. Manual Pi-only option; native 3.3V.",
+    "connection": "3.3V ONLY. SDA=GPIO2(pin3), SCL=GPIO3(pin5), GND=pin6. Pi has on-board pull-ups; add none if the bus already has them. Enable I2C (dtparam=i2c_arm=on).",
+    "commands": [
+     "i2cdetect -y 1",
+     "i2cdump -y 1 0x50",
+     "eeprog -x -r 0:0x100 /dev/i2c-1 0x50   # EEPROM read (read-only)"
+    ],
+    "caveats": "3.3V only. Read-only: i2cdetect uses safe quick-write by default (-y 1); avoid i2cset on a live bus. Do NOT double-up pull-ups.",
+    "auto": false
+   },
+   {
+    "tool": "CH341A (I2C mode)",
+    "signature": "ch341a",
+    "applicability": "I2C master via the ch341 chip; needs the out-of-tree i2c-ch341-usb driver to appear as /dev/i2c-N. Auto-detected as hardware (ch341a).",
+    "connection": "SDA/SCL/GND to the bus; 3.3V (watch the 5V-clone caveat).",
+    "commands": [
+     "# with i2c-ch341-usb loaded: i2cdetect -y <N>; i2cdump -y <N> 0x50",
+     "# otherwise use CH341 vendor software / python-ch341"
+    ],
+    "caveats": "Driver is out-of-tree (build i2c-ch341-usb). 5V-clone CH341A boards endanger 3.3V buses — level-shift. A CP2112 (HID, not owned) would be the clean in-tree option.",
+    "auto": false
+   },
+   {
+    "tool": "FT2232 / Tigard (I2C)",
+    "signature": "ft2232",
+    "applicability": "I2C via MPSSE using pyftdi (not the kernel i2c-tools path). Auto-detected (ft2232).",
+    "connection": "SCL/SDA/GND per the Tigard I2C header; 3.3V.",
+    "commands": [
+     "python3 -c 'from pyftdi.i2c import I2cController; c=I2cController(); c.configure(\"ftdi://ftdi:2232/2\"); print([hex(a) for a in c.scan()])'"
+    ],
+    "caveats": "Uses pyftdi, not i2cdetect. 3.3V-safe. Good when you already have a Tigard/FT2232.",
+    "auto": true
+   },
+   {
+    "tool": "Bus Pirate (I2C mode)",
+    "signature": "buspirate",
+    "applicability": "I2C via the Bus Pirate's own macro mode or pyBusPirate. Auto-detected (buspirate).",
+    "connection": "CLK=SCL, MOSI=SDA, GND; 3.3V; enable on-board pull-ups only if the bus lacks them.",
+    "commands": [
+     "# Bus Pirate terminal: m -> I2C -> (1) scan with the (0xNN) search macro",
+     "# or flashrom for I2C EEPROMs where supported"
+    ],
+    "caveats": "Own CLI, not i2c-tools. Slow. Enable pull-ups carefully.",
+    "auto": true
+   }
+  ],
+  "TC-166": [
+   {
+    "tool": "Raspberry Pi 4B/5 native I2C",
+    "signature": null,
+    "applicability": "Preferred for i2c-tools (i2cdetect/i2cdump): exposes a real /dev/i2c bus. Manual Pi-only option; native 3.3V.",
+    "connection": "3.3V ONLY. SDA=GPIO2(pin3), SCL=GPIO3(pin5), GND=pin6. Pi has on-board pull-ups; add none if the bus already has them. Enable I2C (dtparam=i2c_arm=on).",
+    "commands": [
+     "i2cdetect -y 1",
+     "i2cdump -y 1 0x50",
+     "eeprog -x -r 0:0x100 /dev/i2c-1 0x50   # EEPROM read (read-only)"
+    ],
+    "caveats": "3.3V only. Read-only: i2cdetect uses safe quick-write by default (-y 1); avoid i2cset on a live bus. Do NOT double-up pull-ups.",
+    "auto": false
+   },
+   {
+    "tool": "CH341A (I2C mode)",
+    "signature": "ch341a",
+    "applicability": "I2C master via the ch341 chip; needs the out-of-tree i2c-ch341-usb driver to appear as /dev/i2c-N. Auto-detected as hardware (ch341a).",
+    "connection": "SDA/SCL/GND to the bus; 3.3V (watch the 5V-clone caveat).",
+    "commands": [
+     "# with i2c-ch341-usb loaded: i2cdetect -y <N>; i2cdump -y <N> 0x50",
+     "# otherwise use CH341 vendor software / python-ch341"
+    ],
+    "caveats": "Driver is out-of-tree (build i2c-ch341-usb). 5V-clone CH341A boards endanger 3.3V buses — level-shift. A CP2112 (HID, not owned) would be the clean in-tree option.",
+    "auto": false
+   },
+   {
+    "tool": "FT2232 / Tigard (I2C)",
+    "signature": "ft2232",
+    "applicability": "I2C via MPSSE using pyftdi (not the kernel i2c-tools path). Auto-detected (ft2232).",
+    "connection": "SCL/SDA/GND per the Tigard I2C header; 3.3V.",
+    "commands": [
+     "python3 -c 'from pyftdi.i2c import I2cController; c=I2cController(); c.configure(\"ftdi://ftdi:2232/2\"); print([hex(a) for a in c.scan()])'"
+    ],
+    "caveats": "Uses pyftdi, not i2cdetect. 3.3V-safe. Good when you already have a Tigard/FT2232.",
+    "auto": true
+   },
+   {
+    "tool": "Bus Pirate (I2C mode)",
+    "signature": "buspirate",
+    "applicability": "I2C via the Bus Pirate's own macro mode or pyBusPirate. Auto-detected (buspirate).",
+    "connection": "CLK=SCL, MOSI=SDA, GND; 3.3V; enable on-board pull-ups only if the bus lacks them.",
+    "commands": [
+     "# Bus Pirate terminal: m -> I2C -> (1) scan with the (0xNN) search macro",
+     "# or flashrom for I2C EEPROMs where supported"
+    ],
+    "caveats": "Own CLI, not i2c-tools. Slow. Enable pull-ups carefully.",
+    "auto": true
+   }
+  ],
+  "XIMG-MWL-01": [
+   {
+    "tool": "dcmtk (findscu -W)",
+    "signature": null,
+    "applicability": "Modality Worklist integrity / wrong-patient acquisition.",
+    "connection": "MWL SCP port.",
+    "commands": [
+     "findscu -W -k 0008,0050 -k 0010,0010 -k 0010,0020 -aec <AEC> <ip> 104   # query worklist"
+    ],
+    "caveats": "GATED-PHI. Tests whether the worklist is unauthenticated + tamperable (wrong-patient risk). Lab/authorized.",
+    "auto": false
+   }
+  ],
+  "XIMG-RT-01": [
+   {
+    "tool": "pydicom (RT plan/dose analysis)",
+    "signature": null,
+    "applicability": "DICOM-RT plan/dose integrity + delivery-side validation.",
+    "connection": "Offline RT DICOM objects.",
+    "commands": [
+     "python3 -c \"import pydicom; p=pydicom.dcmread('rtplan.dcm'); print(p.BeamSequence)\"",
+     "# verify dose/MU against the plan; check that the delivery system validates plan integrity"
+    ],
+    "caveats": "EXTREME CAUTION — radiotherapy dose. Offline analysis of lab objects only; any delivery-side test is separately authorized + physics-supervised.",
+    "auto": false
+   }
+  ],
+  "XLAB-02": [
+   {
+    "tool": "BlueZ gatttool (bounded injection) + audiometer",
+    "signature": null,
+    "applicability": "Bound a hearing-aid's acoustic output (MPO) against an injected volume/gain command — safety-critical acoustic test.",
+    "connection": "BLE link to the hearing aid (in a test coupler / 2cc coupler with an SPL meter), NOT worn.",
+    "commands": [
+     "gatttool -b <MAC> --char-write-req -a <GAIN_HANDLE> -n <VALUE>   # single bounded step",
+     "# measure resulting SPL/MPO on the coupler after each step"
+    ],
+    "caveats": "EXTREME CAUTION — acoustic-overexposure hazard. Device in an acoustic coupler, never in/near an ear. Bound each step + measure before the next. Authorized, non-clinical unit only.",
+    "auto": false
+   }
+  ],
+  "XGEN-WIFI-01": [
+   {
+    "tool": "aircrack-ng suite",
+    "signature": null,
+    "applicability": "Classic WPA/WPA2-PSK 4-way-handshake capture + offline crack.",
+    "connection": "Monitor-mode adapter near the AP/client.",
+    "commands": [
+     "sudo airodump-ng -c <ch> --bssid <AP> -w hs wlan0mon",
+     "sudo aireplay-ng --deauth 3 -a <AP> -c <CLIENT> wlan0mon   # nudge a reconnect (GATED)",
+     "aircrack-ng -w wordlist.txt hs-01.cap"
+    ],
+    "caveats": "The deauth is an active step — authorized, non-clinical only. One or two targeted deauths suffice; avoid flooding.",
+    "auto": false
+   },
+   {
+    "tool": "hcxdumptool + hashcat",
+    "signature": null,
+    "applicability": "PMKID (clientless) + handshake capture, convert, crack on GPU.",
+    "connection": "Monitor-mode adapter.",
+    "commands": [
+     "sudo hcxdumptool -i wlan0mon -o cap.pcapng --enable_status=1",
+     "hcxpcapngtool -o hash.hc22000 cap.pcapng",
+     "hashcat -m 22000 hash.hc22000 wordlist.txt"
+    ],
+    "caveats": "PMKID needs no client but only works on APs that send it. m22000 covers both PMKID + EAPOL.",
+    "auto": false
+   },
+   {
+    "tool": "Aether (Wi-Fi) — pr0t31n",
+    "signature": null,
+    "applicability": "Runs the PMKID/handshake-capture phase and feeds the offline crack.",
+    "connection": "Monitor-mode adapter; via Crucible/Aether CLI.",
+    "commands": [],
+    "caveats": "PMKID is ON-by-default in Aether gated by scope; the deauth-assisted handshake is an active phase — authorize first. Phase flags: aether skill.",
+    "auto": false
+   }
+  ],
+  "XGEN-ZIGBEE-01": [
+   {
+    "tool": "KillerBee (key extract + replay/inject)",
+    "signature": null,
+    "applicability": "Recover a network key from an over-the-air join, then replay/inject commands.",
+    "connection": "ApiMote/CC2531 + a second radio for injection.",
+    "commands": [
+     "zbdsniff zigbee.pcap   # recover the network key from an unencrypted key transport (insecure rejoin)",
+     "zbreplay -r capture.pcap -c 15   # replay captured frames (GATED)",
+     "zbfakedevice / zbassocflood   # injection/association flood (GATED)"
+    ],
+    "caveats": "GATED. zbdsniff only works when the key is sent in the clear (the vulnerability). Replay/inject are active — lab/scope only; never on a live building/medical mesh.",
+    "auto": false
+   },
+   {
+    "tool": "Aether-Z — pr0t31n",
+    "signature": null,
+    "applicability": "Chains capture -> key recovery -> replay within scope.",
+    "connection": "KillerBee radio.",
+    "commands": [],
+    "caveats": "GATED active phases. Phase flags: aether skill.",
+    "auto": false
+   }
+  ],
+  "XROBOT-CAN-01": [
+   {
+    "tool": "Multimeter + SocketCAN listen-only",
+    "signature": null,
+    "applicability": "Identify a CAN service port on a surgical/industrial robot DB9 and confirm pinout before any transmit.",
+    "connection": "Meter CAN_H/CAN_L/GND per CiA 303-1; then listen-only capture.",
+    "commands": [
+     "# CiA 303-1 DB9: CAN_L=pin2, CAN_GND=pin3, CAN_H=pin7, (V+=pin9 optional)",
+     "sudo ip link set can0 up type can bitrate 500000 listen-only on",
+     "candump -ta can0"
+    ],
+    "caveats": "Robot buses are safety-critical — stay listen-only. Confirm the exact pinout before connecting a transceiver that could load the bus.",
+    "auto": false
+   }
+  ],
+  "XROBOT-CAN-02": [
+   {
+    "tool": "caring caribou + cansniffer",
+    "signature": null,
+    "applicability": "Map joint/instrument control IDs on the robot bus (read-only).",
+    "connection": "SocketCAN listen-only.",
+    "commands": [
+     "cansniffer -c can0",
+     "python3 cc.py listener -d can0",
+     "# correlate an operator-commanded motion with the IDs/bytes that change"
+    ],
+    "caveats": "Enumeration MUST be read-only on a robot bus. Do not run UDS/fuzz discovery here — that is a transmit action gated by authorization + TC-048.",
+    "auto": false
+   }
+  ],
+  "XROBOT-ES-01": [
+   {
+    "tool": "can-utils (targeted replay)",
+    "signature": null,
+    "applicability": "Demonstrate electrosurgical/energy activation via an injected control frame (authorized bench unit only).",
+    "connection": "SocketCAN up (not listen-only); instrument on an isolated bench bus, no patient-reachable actuator.",
+    "commands": [
+     "# replay ONLY the specific observed activation frame, once, on an isolated bus:",
+     "cansend can0 <ACTIVATION_ID>#<OBSERVED_PAYLOAD>"
+    ],
+    "caveats": "EXTREME CAUTION. Authorized, isolated bench unit with NO energy instrument fitted. Never on a live/clinical robot. This is a destructive proof — gate behind written authorization + the safety gate.",
+    "auto": false
+   }
+  ],
+  "XROBOT-MOT-01": [
+   {
+    "tool": "can-utils (targeted replay)",
+    "signature": null,
+    "applicability": "Show unauthorized arm/joint motion from an injected bus command (authorized bench unit).",
+    "connection": "SocketCAN up on an isolated bench bus; arm clear of people, E-stop in reach.",
+    "commands": [
+     "cansend can0 <MOTION_ID>#<OBSERVED_PAYLOAD>   # single, observed motion frame only"
+    ],
+    "caveats": "EXTREME CAUTION — physical motion hazard. Clear the workspace, keep the E-stop. Isolated bench unit only, never clinical. Gated.",
+    "auto": false
+   }
+  ],
+  "XROBOT-ID-01": [
+   {
+    "tool": "can-utils / caring caribou",
+    "signature": null,
+    "applicability": "Spoof end-effector identity / usage-life counters over CAN (authorized bench unit).",
+    "connection": "SocketCAN up on the isolated instrument bus.",
+    "commands": [
+     "# replay/craft the identity/usage-life response frame observed from a genuine instrument:",
+     "cansend can0 <ID_RESPONSE_ID>#<SPOOFED_PAYLOAD>"
+    ],
+    "caveats": "Bench unit only. Demonstrates missing instrument authentication; do not alter a real instrument's safety-limited usage counters in service.",
+    "auto": false
+   }
+  ],
+  "XROBOT-DOS-01": [
+   {
+    "tool": "can-utils (bus-off / error-frame flood)",
+    "signature": null,
+    "applicability": "Demonstrate loss of arm control via error-frame flooding / bus-off (authorized bench unit).",
+    "connection": "SocketCAN up on the isolated bus.",
+    "commands": [
+     "cangen can0 -g 0 -I 000 -L 8   # saturate the bus",
+     "# or force error frames by transmitting at a mismatched bitrate on a second node"
+    ],
+    "caveats": "EXTREME CAUTION — this is a denial-of-control attack. Isolated bench unit, E-stop ready, never a live/clinical robot. Gated + authorized.",
+    "auto": false
+   }
+  ],
+  "DISC-01": [
+   {
+    "tool": "arp-scan / netdiscover",
+    "signature": null,
+    "applicability": "Layer-2 ARP host-discovery sweep.",
+    "connection": "On the local segment.",
+    "commands": [
+     "sudo arp-scan --localnet",
+     "sudo netdiscover -r <subnet>"
+    ],
+    "caveats": "Passive-leaning L2 discovery; finds hosts that ignore ICMP.",
+    "auto": false
+   }
+  ],
+  "DISC-02": [
+   {
+    "tool": "nmap broadcast + Responder (analyze)",
+    "signature": null,
+    "applicability": "Multicast/broadcast service discovery (mDNS/SSDP/LLMNR/NBNS).",
+    "connection": "On-segment.",
+    "commands": [
+     "nmap --script broadcast-dns-service-discovery,broadcast-ssdp",
+     "sudo responder -I eth0 -A   # ANALYZE mode: passive, no poisoning",
+     "avahi-browse -a"
+    ],
+    "caveats": "Responder -A is passive (analyze only) — do NOT drop -A unless poisoning is authorized (that is TC-110).",
+    "auto": false
+   }
+  ],
+  "MED-DICOM-01": [
+   {
+    "tool": "nmap dicom-ping + echoscu",
+    "signature": null,
+    "applicability": "Enumerate open DICOM SCPs + AE titles.",
+    "connection": "On-segment.",
+    "commands": [
+     "nmap -p104,2762,11112 --script dicom-ping,dicom-brute <ip>",
+     "echoscu -aec <guess> <ip> 104   # confirm an AE title"
+    ],
+    "caveats": "dicom-brute guesses AE titles. Read-only enumeration.",
+    "auto": false
+   }
+  ],
+  "MED-DICOM-02": [
+   {
+    "tool": "dcmtk (findscu/movescu)",
+    "signature": null,
+    "applicability": "Unauthenticated query/retrieve (lab/authorized).",
+    "connection": "DICOM port.",
+    "commands": [
+     "findscu -S -k 0008,0052=STUDY ... <ip> 104",
+     "movescu -S -aem <DEST_AE> ... <ip> 104   # retrieve to a listening storescp"
+    ],
+    "caveats": "GATED-PHI, lab/authorized only. movescu actually transfers studies — ensure a lab dataset + authorized destination.",
+    "auto": false
+   }
+  ],
+  "MED-DICOM-03": [
+   {
+    "tool": "dcmtk (storescu)",
+    "signature": null,
+    "applicability": "Unauthenticated C-STORE injection/overwrite (lab).",
+    "connection": "DICOM port.",
+    "commands": [
+     "storescu -v -aec <AEC> <ip> 104 test.dcm   # store a crafted lab image"
+    ],
+    "caveats": "GATED / write. LAB ONLY — writes/overwrites studies. Never a production PACS. Use a synthetic DICOM, track + remove it.",
+    "auto": false
+   }
+  ],
+  "MED-DICOM-04": [
+   {
+    "tool": "pydicom + file analysis",
+    "signature": null,
+    "applicability": "DICOM preamble polyglot / malware check.",
+    "connection": "Offline DICOM files.",
+    "commands": [
+     "python3 -c \"import pydicom; d=pydicom.dcmread('x.dcm'); print(d.preamble[:16])\"",
+     "file x.dcm; binwalk x.dcm   # a 128-byte preamble hiding a PE/ELF = polyglot (CVE-2019-11687 class)"
+    ],
+    "caveats": "Offline, read-only. The 128-byte preamble can carry executable content; flag non-zero/MZ/ELF preambles.",
+    "auto": false
+   }
+  ],
+  "MED-HL7-01": [
+   {
+    "tool": "nmap + nc probe",
+    "signature": null,
+    "applicability": "Identify MLLP listeners.",
+    "connection": "On-segment.",
+    "commands": [
+     "nmap -p2575,6661,6662,6663 -sV <ip>",
+     "nc -zv <ip> 2575   # open MLLP port"
+    ],
+    "caveats": "Read-only discovery.",
+    "auto": false
+   }
+  ],
+  "MED-HL7-02": [
+   {
+    "tool": "Wireshark + nc",
+    "signature": null,
+    "applicability": "Confirm HL7 cleartext + no-auth.",
+    "connection": "On-segment.",
+    "commands": [
+     "# capture an exchange: HL7 pipe-delimited MSH visible in cleartext = finding",
+     "nc <ip> 2575   # connects with no auth handshake = no-auth finding"
+    ],
+    "caveats": "Read-only. No TLS wrapper + immediate ACK without auth = the finding.",
+    "auto": false
+   }
+  ],
+  "MED-HL7-03": [
+   {
+    "tool": "hl7apy / custom MLLP client",
+    "signature": null,
+    "applicability": "HL7 message injection / tampering (lab engine).",
+    "connection": "MLLP port of a LAB interface engine.",
+    "commands": [
+     "# send a modified ADT/ORU (e.g. altered PID or OBX result) + observe acceptance/ACK (AA)"
+    ],
+    "caveats": "GATED. LAB interface engine ONLY (e.g. a test Mirth). Never a live clinical feed — a tampered result is a patient-safety hazard.",
+    "auto": false
+   }
+  ],
+  "MED-FHIR-01": [
+   {
+    "tool": "curl + AuthProbe",
+    "signature": null,
+    "applicability": "Enumerate FHIR capability + auth.",
+    "connection": "FHIR base URL.",
+    "commands": [
+     "curl -s https://<base>/metadata | jq '.rest[].resource[].type'   # supported resources",
+     "curl -s https://<base>/.well-known/smart-configuration"
+    ],
+    "caveats": "Read-only enumeration of the capability statement + declared auth.",
+    "auto": false
+   }
+  ],
+  "MED-FHIR-02": [
+   {
+    "tool": "curl / Siphon (IDOR sweep)",
+    "signature": null,
+    "applicability": "FHIR BOLA / IDOR cross-patient access.",
+    "connection": "FHIR base URL with patient A's token.",
+    "commands": [
+     "# with A's token, request B's resources:",
+     "curl -s -H \"Authorization: Bearer $A\" https://<base>/Patient/<B_id>"
+    ],
+    "caveats": "GATED-PHI. Accessing another patient's data with A's token = BOLA. Authorized test patients only; handle PHI per rules.",
+    "auto": false
+   }
+  ],
+  "MED-FHIR-03": [
+   {
+    "tool": "curl (OAuth scope abuse)",
+    "signature": null,
+    "applicability": "FHIR OAuth scope abuse / over-broad grants.",
+    "connection": "FHIR OAuth token endpoint.",
+    "commands": [
+     "# request broader scopes than the app needs (e.g. patient/*.* or system/*.read) + see if granted",
+     "curl -s -d 'grant_type=client_credentials&scope=system/*.read' https://<base>/token"
+    ],
+    "caveats": "GATED. Over-broad scope granted = finding. Authorized client creds only.",
+    "auto": false
+   }
+  ],
+  "MED-FHIR-04": [
+   {
+    "tool": "Quill — pr0t31n",
+    "signature": null,
+    "applicability": "Companion mobile-app secret extraction (static) — FHIR client IDs/secrets/endpoints baked into the APK/IPA.",
+    "connection": "The app's APK/IPA file.",
+    "commands": [
+     "# Quill static analysis: secrets/Firebase/endpoints + manifest/ATS review"
+    ],
+    "caveats": "Static analysis is read-only on the file. A hardcoded client secret/token = finding. See the quill skill.",
+    "auto": false
+   },
+   {
+    "tool": "apktool + jadx / MobSF",
+    "signature": null,
+    "applicability": "Manual static extraction.",
+    "connection": "APK file.",
+    "commands": [
+     "apktool d app.apk -o app/",
+     "jadx -d src app.apk",
+     "grep -rniE 'client_secret|bearer|https://[^\"]+fhir' app/ src/"
+    ],
+    "caveats": "Static, read-only. iOS: inspect the IPA Info.plist + strings on the binary.",
+    "auto": false
+   }
+  ],
+  "MC-ROLLBACK-01": [
+   {
+    "tool": "Version/signature analysis + downgrade attempt",
+    "signature": null,
+    "applicability": "Firmware anti-rollback / downgrade protection.",
+    "connection": "Device update mechanism + an older signed image.",
+    "commands": [
+     "# attempt to flash an older validly-signed image; a device that accepts it lacks anti-rollback (finding)",
+     "# inspect the image header for a monotonic version/anti-rollback counter"
+    ],
+    "caveats": "GATED. Have a known-good recovery path before flashing. Authorized bench unit only.",
+    "auto": false
+   }
+  ],
+  "MC-XKEY-01": [
+   {
+    "tool": "Key extraction + cross-device compare",
+    "signature": null,
+    "applicability": "Predictable / shared cross-device cryptographic keys.",
+    "connection": "Keys/certs extracted from 2+ units' firmware (KB-FWA-01).",
+    "commands": [
+     "# compare private keys/certs/seed material across units: identical = shared-key finding",
+     "openssl x509/rsa to fingerprint; diff the key material",
+     "ent / entropy check on any generated-at-first-boot material"
+    ],
+    "caveats": "Offline analysis. A key baked identically into every device is a critical finding. Handle extracted keys per data rules.",
+    "auto": false
+   }
+  ],
+  "MC-SBOM-01": [
+   {
+    "tool": "syft + grype",
+    "signature": null,
+    "applicability": "Generate an SBOM + match components to known CVEs.",
+    "connection": "Extracted rootfs / firmware.",
+    "commands": [
+     "syft dir:ext/ -o cyclonedx-json > sbom.json",
+     "grype sbom:sbom.json"
+    ],
+    "caveats": "Offline. Verify version detection (embedded libs are often stripped — corroborate with strings).",
+    "auto": false
+   },
+   {
+    "tool": "cve-bin-tool",
+    "signature": null,
+    "applicability": "Scan binaries for known-vulnerable component versions.",
+    "connection": "Extracted firmware.",
+    "commands": [
+     "cve-bin-tool ext/   # detects component versions + maps CVEs"
+    ],
+    "caveats": "Offline. Good for binary-only firmware where package metadata is absent.",
+    "auto": false
+   }
+  ],
+  "MC-MQTT-01": [
+   {
+    "tool": "mosquitto clients + nmap",
+    "signature": null,
+    "applicability": "MQTT broker security (anon access, topic exposure).",
+    "connection": "On-segment.",
+    "commands": [
+     "nmap -p1883,8883 --script mqtt-subscribe <ip>",
+     "mosquitto_sub -h <ip> -t '#' -v   # anonymous wildcard subscribe = finding",
+     "mosquitto_pub -h <ip> -t test -m x   # anon publish test"
+    ],
+    "caveats": "Anon subscribe to '#' exposes all topics. Publishing is an active write — gate it. 8883 should be TLS.",
+    "auto": false
+   },
+   {
+    "tool": "MQTT-PWN",
+    "signature": null,
+    "applicability": "Interactive MQTT recon/exploitation framework.",
+    "connection": "On-segment.",
+    "commands": [
+     "# MQTT-PWN: broker info, credential brute (gated), topic enumeration"
+    ],
+    "caveats": "GATED brute. Enumeration is read-only.",
+    "auto": false
+   }
+  ],
+  "MC-COAP-01": [
+   {
+    "tool": "libcoap (coap-client)",
+    "signature": null,
+    "applicability": "CoAP security + amplification check.",
+    "connection": "On-segment (UDP 5683).",
+    "commands": [
+     "coap-client -m get coap://<ip>/.well-known/core   # resource discovery",
+     "# amplification: small GET -> large response ratio"
+    ],
+    "caveats": "Read-only discovery. A large .well-known/core response to a tiny query = amplification risk. 5684 = DTLS (should be used).",
+    "auto": false
+   },
+   {
+    "tool": "nmap coap-resources",
+    "signature": null,
+    "applicability": "Enumerate CoAP resources.",
+    "connection": "UDP 5683.",
+    "commands": [
+     "nmap -sU -p5683 --script coap-resources <ip>"
+    ],
+    "caveats": "Read-only.",
+    "auto": false
+   }
+  ],
+  "MC-AMQP-01": [
+   {
+    "tool": "nmap amqp-info / rabbitmqadmin",
+    "signature": null,
+    "applicability": "AMQP broker authentication posture.",
+    "connection": "On-segment (5672/15672).",
+    "commands": [
+     "nmap -p5672 --script amqp-info <ip>",
+     "# try guest/guest on the mgmt API: curl -u guest:guest http://<ip>:15672/api/overview"
+    ],
+    "caveats": "Default guest/guest or anon = finding. Read-only auth probe; do not alter queues.",
+    "auto": false
+   }
+  ],
+  "MC-NTP-01": [
+   {
+    "tool": "ntpq / nmap ntp scripts",
+    "signature": null,
+    "applicability": "NTP/time-sync spoofing + monlist amplification.",
+    "connection": "On-segment (UDP 123).",
+    "commands": [
+     "ntpq -c rv <ip>",
+     "nmap -sU -p123 --script ntp-monlist,ntp-info <ip>"
+    ],
+    "caveats": "Read-only. monlist responding = CVE-2013-5211 amplification. Time-spoof demonstration is gated (bench).",
+    "auto": false
+   }
+  ],
+  "MC-BACKDOOR-01": [
+   {
+    "tool": "nmap all-ports + banner review",
+    "signature": null,
+    "applicability": "Hunt undocumented/backdoor protocol features + ports.",
+    "connection": "On-segment.",
+    "commands": [
+     "nmap -sS -sU -p- -sV <ip>   # every TCP/UDP port + service banners",
+     "# compare open services to the vendor's documented interface list"
+    ],
+    "caveats": "Read-only. Any undocumented listening service is the finding; corroborate with firmware analysis (KB-FWA-01).",
+    "auto": false
+   },
+   {
+    "tool": "Isotope — pr0t31n (firmware cross-check)",
+    "signature": null,
+    "applicability": "Confirm an undocumented service against strings/configs in the firmware.",
+    "connection": "Offline firmware image.",
+    "commands": [
+     "# Isotope: strings/secrets/config extraction to tie a port to a hidden service/cred"
+    ],
+    "caveats": "Offline read-only. Links the network finding to the firmware evidence.",
+    "auto": false
+   }
+  ],
+  "MC-FUZZ-01": [
+   {
+    "tool": "boofuzz",
+    "signature": null,
+    "applicability": "Protocol fuzzing / resource-exhaustion of a network service.",
+    "connection": "On-segment, isolated.",
+    "commands": [
+     "# boofuzz script: define the protocol blocks + a session to <ip:port>; monitor for crash/hang"
+    ],
+    "caveats": "GATED / DoS. Isolated bench only; medical stacks crash easily. Confirm recovery + watch a process monitor.",
+    "auto": false
+   },
+   {
+    "tool": "scapy (malformed packets)",
+    "signature": null,
+    "applicability": "Targeted malformed-packet / stack exhaustion.",
+    "connection": "On-segment.",
+    "commands": [
+     "# scapy: craft fragmented/overlapping/oversized packets; send + observe stack behaviour"
+    ],
+    "caveats": "GATED / DoS. Bench only.",
+    "auto": false
+   }
+  ],
+  "MC-STACK-01": [
+   {
+    "tool": "nmap -O + project-memoria-detector",
+    "signature": null,
+    "applicability": "Embedded TCP/IP stack fingerprint + known-CVE (Ripple20/Amnesia:33/NAME:WRECK).",
+    "connection": "On-segment.",
+    "commands": [
+     "nmap -O --osscan-guess <ip>",
+     "python3 detector.py --target <ip>   # Forescout project-memoria-detector identifies the TCP/IP stack"
+    ],
+    "caveats": "Read-only fingerprint -> map the stack (Treck/uIP/picoTCP/Nut-Net) to its CVE set. Non-intrusive.",
+    "auto": false
+   }
+  ],
+  "MC-BLE-SWEYN-01": [
+   {
+    "tool": "SweynTooth PoC (nRF52840)",
+    "signature": "nrf52840_dongle",
+    "applicability": "Replay the SweynTooth-class malformed-packet DoS/crash suite.",
+    "connection": "nRF52840 dev kit flashed with the SweynTooth driver firmware.",
+    "commands": [
+     "python3 link_layer_length_overflow.py <ADAPTER> <TARGET_MAC>",
+     "python3 truncated_l2cap.py <ADAPTER> <TARGET_MAC>   # etc. per CVE"
+    ],
+    "caveats": "GATED / DoS — may crash or hang the target. Authorized bench unit only; confirm it recovers. Patched stacks are immune (the pass).",
+    "auto": false
+   }
+  ],
+  "MC-BLE-AURACAST-01": [
+   {
+    "tool": "nRF Sniffer for LE Audio",
+    "signature": "nrf52840_dongle",
+    "applicability": "Capture LE Audio / Auracast (BIS) broadcast + assess privacy/encryption.",
+    "connection": "nRF52840/nRF5340 with the LE-Audio sniffer firmware.",
+    "commands": [
+     "# capture periodic-advertising + BIG info; check if the broadcast is encrypted (Broadcast_Code)",
+     "# an unencrypted Auracast stream = eavesdroppable (finding)"
+    ],
+    "caveats": "LE Audio tooling is young; injection into a BIS is largely not characterized. Capture/privacy review is the reliable part.",
+    "auto": false
+   }
+  ],
+  "MITM-USB-01": [
+   {
+    "tool": "GreatFET + Facedancer USBProxy",
+    "signature": "greatfet",
+    "applicability": "Transparent in-line USB proxy MITM (same as TC-026, framed as the MITM finding).",
+    "connection": "GreatFET between the peripheral and the DUT host.",
+    "commands": [
+     "python3 -m facedancer.proxy --device <vid:pid>"
+    ],
+    "caveats": "GATED active MITM. Bench only. Document any injected/modified transfer as evidence.",
+    "auto": false
+   }
+  ],
+  "USBX-01": [
+   {
+    "tool": "lsusb / usb-devices (sysfs)",
+    "signature": null,
+    "applicability": "Enumerate the device classes an active-USB adapter auto-binds.",
+    "connection": "Linux analysis host; plug the adapter in.",
+    "commands": [
+     "lsusb -v -d <vid:pid>   # interface descriptors + classes",
+     "usb-devices   # driver bound per interface",
+     "dmesg | tail   # which kernel driver auto-bound"
+    ],
+    "caveats": "Read-only. A composite device that silently binds HID+storage+NIC is the concern; list every interface.",
+    "auto": false
+   },
+   {
+    "tool": "usbmon + Wireshark",
+    "signature": null,
+    "applicability": "Watch the enumeration + auto-config transactions.",
+    "connection": "Linux host.",
+    "commands": [
+     "sudo modprobe usbmon; sudo wireshark -i usbmonX   # observe Set-Configuration + class requests"
+    ],
+    "caveats": "Passive.",
+    "auto": false
+   }
+  ],
+  "USBX-02": [
+   {
+    "tool": "FT2232H / Tigard (multi-bus bridge)",
+    "signature": "ft2232",
+    "applicability": "Exercise a USB-to-bus dongle's bridged interface (serial/JTAG/SPI/I2C).",
+    "connection": "Tigard header to the relevant bus; pyftdi/OpenOCD per bus.",
+    "commands": [
+     "pyftdi: ftdi_urls.py   # list the dongle's channels",
+     "# then the per-bus tool: openocd / flashrom / i2c as in those interfaces' plans"
+    ],
+    "caveats": "Cross-references the UART/JTAG/SPI/I2C plans — the dongle just bridges USB to that bus.",
+    "auto": true
+   },
+   {
+    "tool": "lsusb + driver check",
+    "signature": null,
+    "applicability": "Identify which bus the dongle bridges + its chipset.",
+    "connection": "Linux host.",
+    "commands": [
+     "lsusb -v -d <vid:pid>   # FTDI/CP210x/CH341 etc. -> implies serial/JTAG/SPI/I2C capability"
+    ],
+    "caveats": "Chipset tells you the bridge type; then use that bus's plan.",
+    "auto": false
+   }
+  ],
+  "USBX-03": [
+   {
+    "tool": "DisplayLink driver + screen capture",
+    "signature": null,
+    "applicability": "Assess a USB-to-video (DisplayLink) dongle for unauthorized display/capture.",
+    "connection": "Plug in; evdi/DisplayLink driver on Linux, or native on Win/Mac.",
+    "commands": [
+     "# observe: does the host extend/mirror its display to the dongle automatically?",
+     "# evdi: check /sys/devices for the virtual display; capture the framebuffer"
+    ],
+    "caveats": "A host that auto-extends its screen to an untrusted dongle can leak on-screen PHI. Read-only observation.",
+    "auto": false
+   }
+  ],
+  "QV-IR-01": [
+   {
+    "tool": "Flipper Zero (Infrared)",
+    "signature": null,
+    "applicability": "Capture, save and replay an IR command fast in the field.",
+    "connection": "Point the target remote at the Flipper IR receiver; aim the Flipper at the device to replay.",
+    "commands": [
+     "# Flipper UI: Infrared -> Learn new remote -> (capture button) -> save -> Send",
+     "# saved .ir files live in /ext/infrared/"
+    ],
+    "caveats": "Protocol auto-detect covers NEC/RC5/RC6/Sony SIRC/Samsung; raw capture handles the rest. Range is a few metres, line-of-sight.",
+    "auto": false
+   },
+   {
+    "tool": "Arduino + IRremote / IRrecvDump",
+    "signature": null,
+    "applicability": "Bench capture with exact timing + protocol decode.",
+    "connection": "IR receiver (TSOP38238) to a digital pin; IR LED (+transistor) for transmit.",
+    "commands": [
+     "// IRrecvDumpV3 sketch prints protocol, address, command, raw timings",
+     "// IRsend: irsend.sendNEC(0x20DF10EF, 32);"
+    ],
+    "caveats": "Match the receiver carrier (usually 38 kHz). Decode first, then re-transmit the decoded value for reliability.",
+    "auto": false
+   },
+   {
+    "tool": "LIRC (Linux)",
+    "signature": null,
+    "applicability": "Record/replay on a Linux host with an IR transceiver.",
+    "connection": "USB IR transceiver or a GPIO IR LED/receiver on a Pi.",
+    "commands": [
+     "mode2 -d /dev/lirc0        # see raw pulses",
+     "irrecord -d /dev/lirc0 dev.conf   # learn a remote",
+     "irsend SEND_ONCE dev KEY_POWER"
+    ],
+    "caveats": "Needs lircd configured for the device; GPIO IR on a Pi uses the gpio-ir overlay.",
+    "auto": false
+   }
+  ],
+  "QV-IR-02": [
+   {
+    "tool": "Flipper Zero (Universal Remote / brute)",
+    "signature": null,
+    "applicability": "Brute-force common device codes to drive an unknown IR device.",
+    "connection": "Aim the Flipper at the device.",
+    "commands": [
+     "# Flipper UI: Infrared -> Universal Remotes (TV/AC/Audio/Projector) -> cycles the built-in code DB",
+     "# or load an irdb .ir set to /ext/infrared/ and send sequentially"
+    ],
+    "caveats": "Brute-forcing power/mode on medical carts/displays can cause unexpected state changes — authorized, non-clinical targets only.",
+    "auto": false
+   }
+  ],
+  "QV-IB-01": [
+   {
+    "tool": "Flipper Zero (iButton)",
+    "signature": null,
+    "applicability": "Read, save and emulate DS1990A-class 1-Wire keys in the field.",
+    "connection": "Touch the key to the Flipper's iButton contacts (or the GPIO 1-Wire pin + GND).",
+    "commands": [
+     "# Flipper UI: iButton -> Read -> (save) -> Emulate",
+     "# ROM is 8 bytes: family(1) + serial(6) + CRC(1); Dallas DS1990A family=0x01"
+    ],
+    "caveats": "Emulation proves the token is clonable (no challenge-response). Writable blanks (RW1990) are needed to clone to a physical key.",
+    "auto": false
+   },
+   {
+    "tool": "Bus Pirate (1-Wire mode)",
+    "signature": "buspirate",
+    "applicability": "Bench read + bus device enumeration.",
+    "connection": "MOSI->DQ (with 4.7k pull-up to 3.3 V), GND.",
+    "commands": [
+     "# Bus Pirate: m -> 1-WIRE; (0xEC) search ROM macro lists device IDs; (0x33) read ROM"
+    ],
+    "caveats": "DQ needs a 4.7 kOhm pull-up. Multiple devices require the search-ROM algorithm, not a plain read.",
+    "auto": true
+   },
+   {
+    "tool": "Raspberry Pi (w1-gpio)",
+    "signature": null,
+    "applicability": "Enumerate 1-Wire devices on a bus header.",
+    "connection": "DQ->GPIO4/pin7 (+4.7k pull-up to 3V3), GND.",
+    "commands": [
+     "sudo dtoverlay w1-gpio gpiopin=4",
+     "ls /sys/bus/w1/devices/   # each device's 64-bit ROM id",
+     "cat /sys/bus/w1/devices/<id>/rw   # device-dependent"
+    ],
+    "caveats": "Pi w1-gpio is read-biased; for cloning to a key use the Flipper/RW1990 writer.",
+    "auto": false
+   }
+  ],
+  "QV-I2C-01": [
+   {
+    "tool": "Raspberry Pi native I2C",
+    "signature": null,
+    "applicability": "Default bus master for enumeration + EEPROM read.",
+    "connection": "GPIO2/pin3 SDA, GPIO3/pin5 SCL, GND; on-board pull-ups.",
+    "commands": [
+     "i2cdetect -y 1",
+     "for a in $(i2cdetect -y 1 | ...); do i2cdump -y 1 0x$a; done",
+     "i2cget -y 1 0x50 0x00 b"
+    ],
+    "caveats": "Read-only. Prefer i2cdetect -r (SMBus read) on fragile devices; the default quick-write can corrupt some chips.",
+    "auto": false
+   },
+   {
+    "tool": "Bus Pirate",
+    "signature": "buspirate",
+    "applicability": "USB I2C master when no Pi is present.",
+    "connection": "MOSI->SDA, CLK->SCL, GND; enable on-board pull-ups (P command + 3.3 V).",
+    "commands": [
+     "# Bus Pirate terminal:",
+     "m -> I2C -> 100kHz; W (power on); P (pull-ups)",
+     "(1)   # macro: I2C address search",
+     "[0xA0 0x00][0xA1 r:16]   # read 16 bytes from EEPROM at 0x50"
+    ],
+    "caveats": "Enable pull-ups + power (W then P) or the bus floats. 0xA0/0xA1 = 0x50 write/read address.",
+    "auto": false
+   },
+   {
+    "tool": "FT2232H / Tigard (pyftdi / i2cflash)",
+    "signature": "ft2232",
+    "applicability": "Fast, reliable USB I2C for config-EEPROM dumps.",
+    "connection": "AD0->SCL, AD1+AD2->SDA (tie), GND; external pull-ups if the board lacks them.",
+    "commands": [
+     "python3 -c \"from i2cflash.serialeeprom import SerialEepromManager as M; e=M.get_flash_device('ftdi://ftdi:2232h/1',0x50); open('eeprom.bin','wb').write(e.read(0,e.size))\""
+    ],
+    "caveats": "Needs pyftdi + i2cflash. Confirm the EEPROM size/address before a full read.",
+    "auto": true
+   },
+   {
+    "tool": "CH341A (I2C mode)",
+    "signature": "ch341a",
+    "applicability": "Cheap USB I2C/SPI programmer.",
+    "connection": "CH341A I2C header SDA/SCL/GND; many clones are 5 V — level-shift to 3.3 V targets.",
+    "commands": [
+     "# ch341eeprom (libch341):",
+     "ch341eeprom -s 24c256 -r eeprom.bin"
+    ],
+    "caveats": "Most CH341A boards drive 5 V on the bus — do NOT clip a 3.3 V target without a level shifter.",
+    "auto": true
+   }
+  ],
+  "QV-BTC-01": [
+   {
+    "tool": "BlueZ + Ubertooth",
+    "signature": "ubertooth",
+    "applicability": "Discovery + service enum, with Ubertooth for BR/EDR sniffing/survey.",
+    "connection": "BlueZ adapter + Ubertooth One for the radio survey.",
+    "commands": [
+     "bluetoothctl -> scan on; info <BDADDR>",
+     "sdptool browse <BDADDR>",
+     "ubertooth-rx -z   # survey BR/EDR activity / find piconets"
+    ],
+    "caveats": "Ubertooth sees LAPs (not full BDADDR without the UAP). Classic sniffing is partial — it is a survey aid, not full decryption.",
+    "auto": true
+   }
+  ],
+  "QV-RFID-01": [
+   {
+    "tool": "Proxmark3 (clone to writable)",
+    "signature": "proxmark3",
+    "applicability": "Clone a read credential to a writable card/fob (T5577 for LF, magic MIFARE for HF).",
+    "connection": "Correct antenna; place a blank writable card.",
+    "commands": [
+     "pm3 --> lf hid clone -r 2006ec0c86   # clone HID to T5577",
+     "pm3 --> hf mf cload -f dump.eml       # write a MIFARE dump to a magic (gen1a) card",
+     "pm3 --> hf mf csetuid <UID>           # set UID on a magic card"
+    ],
+    "caveats": "Requires writable media (T5577 / 'magic' MIFARE). Authorized cloning only — this is a physical-access credential.",
+    "auto": false
+   },
+   {
+    "tool": "Flipper Zero + writable blanks",
+    "signature": null,
+    "applicability": "Field clone of common LF/HF credentials.",
+    "connection": "Read the original, then write to a T5577/magic card.",
+    "commands": [
+     "# Flipper UI: 125 kHz RFID -> Saved -> Write (to T5577) ; NFC -> Saved -> Write (to magic card)"
+    ],
+    "caveats": "Flipper can't recover unknown MIFARE keys as fully as a Proxmark; clone succeeds only when the dump is complete.",
+    "auto": false
+   }
+  ],
+  "QV-RFID-02": [
+   {
+    "tool": "Proxmark3 (emulation)",
+    "signature": "proxmark3",
+    "applicability": "Emulate the credential directly from the Proxmark (no physical blank).",
+    "connection": "Present the Proxmark to the target reader.",
+    "commands": [
+     "pm3 --> hf mf sim -u <UID> -k <KEYS>   # emulate MIFARE Classic",
+     "pm3 --> lf em 410x sim <ID>            # emulate EM410x"
+    ],
+    "caveats": "Emulation proves reader-side trust with no card-authentication. Authorized reader only.",
+    "auto": false
+   },
+   {
+    "tool": "Flipper Zero (emulate)",
+    "signature": null,
+    "applicability": "Field emulation of saved LF/HF credentials + reader spoofing.",
+    "connection": "Present the Flipper to the reader.",
+    "commands": [
+     "# Flipper UI: NFC -> Saved -> Emulate ; 125 kHz RFID -> Saved -> Emulate"
+    ],
+    "caveats": "Some readers detect emulation timing; a Proxmark is more faithful for stubborn readers.",
+    "auto": false
+   },
+   {
+    "tool": "PN532 + libnfc (emulate)",
+    "signature": null,
+    "applicability": "Scriptable HF target/emulation for automated tests.",
+    "connection": "PN532 breakout (UART/I2C/SPI) to a host.",
+    "commands": [
+     "nfc-emulate-forum-tag4   # emulate an NFC Forum Type-4 tag",
+     "nfc-relay              # relay between two readers"
+    ],
+    "caveats": "PN532 emulation is limited to ISO14443-4/Type-4 patterns; not a full MIFARE Classic emulator.",
+    "auto": false
+   }
+  ],
+  "QV-USB-01": [
+   {
+    "tool": "usbmon + Wireshark",
+    "signature": null,
+    "applicability": "Software USB protocol capture + bus analysis (no extra hardware).",
+    "connection": "Linux host; the device enumerates on it.",
+    "commands": [
+     "sudo modprobe usbmon",
+     "sudo wireshark -i usbmon1   # or: sudo tcpdump -i usbmon1 -w usb.pcap"
+    ],
+    "caveats": "Captures the host-visible bus only. Great first pass; cannot see bus-level signalling a hardware analyzer would.",
+    "auto": false
+   },
+   {
+    "tool": "Total Phase Beagle USB analyzer",
+    "signature": null,
+    "applicability": "Non-intrusive hardware capture incl. enumeration + low-level events.",
+    "connection": "Beagle in-line between device and host.",
+    "commands": [
+     "# Data Center software: capture -> decode class traffic, timing, errors"
+    ],
+    "caveats": "Hardware analyzer = ground truth for timing/enumeration issues usbmon misses.",
+    "auto": false
+   },
+   {
+    "tool": "GreatFET One",
+    "signature": "greatfet",
+    "applicability": "Open-hardware USB capture/analysis.",
+    "connection": "GreatFET in-line / as host.",
+    "commands": [
+     "# facedancer / GreatFET USB tooling to log transfers"
+    ],
+    "caveats": "Doubles as the emulation/MITM platform (QV-USB-02 / TC-026).",
+    "auto": false
+   }
+  ],
+  "QV-USB-02": [
+   {
+    "tool": "Facedancer (GreatFET)",
+    "signature": "greatfet",
+    "applicability": "Emulate arbitrary USB devices + fuzz the host's class drivers.",
+    "connection": "GreatFET One running Facedancer as the emulated device.",
+    "commands": [
+     "python3 -m facedancer.devices.keyboard   # emulate a HID keyboard",
+     "# custom: subclass USBDevice to present malformed descriptors / class data"
+    ],
+    "caveats": "GATED. Driver fuzzing can crash the host stack — bench only; confirm recovery.",
+    "auto": false
+   },
+   {
+    "tool": "umap2",
+    "signature": null,
+    "applicability": "Automated USB host-driver enumeration + fuzzing over Facedancer.",
+    "connection": "Facedancer-capable board.",
+    "commands": [
+     "umap2scan -P fd:/dev/ttyUSB0",
+     "umap2fuzz -P fd:/dev/ttyUSB0 -C <class>"
+    ],
+    "caveats": "GATED. umap2 classifies supported classes then fuzzes them. Bench only.",
+    "auto": false
+   }
+  ],
+  "QV-USB-03": [
+   {
+    "tool": "KeyGrabber / hardware keylogger (inspection)",
+    "signature": null,
+    "applicability": "Test susceptibility to an inline hardware keylogger between keyboard and host.",
+    "connection": "Insert the keylogger inline on the USB/PS2 keyboard lead.",
+    "commands": [
+     "# confirm the host still works (keylogger is transparent) -> susceptibility proven",
+     "# retrieve logs via the keylogger's own hotkey/flash mode"
+    ],
+    "caveats": "GATED / physical. Demonstrates that nothing detects an inline logger. Authorized; remove it afterward (track chain of custody).",
+    "auto": false
+   },
+   {
+    "tool": "Visual + port inspection",
+    "signature": null,
+    "applicability": "Detect an already-present inline logger.",
+    "connection": "Physical inspection.",
+    "commands": [
+     "# inspect every keyboard/USB lead for an inline dongle; compare device VID/PID list to expected"
+    ],
+    "caveats": "Read-only. Pairs with lsusb to spot an extra HID hop.",
+    "auto": false
+   }
+  ],
+  "QV-WIFI-01": [
+   {
+    "tool": "aireplay-ng",
+    "signature": null,
+    "applicability": "Targeted 802.11 deauthentication to test management-frame DoS resilience.",
+    "connection": "Monitor-mode adapter.",
+    "commands": [
+     "sudo aireplay-ng --deauth 10 -a <AP> -c <CLIENT> wlan0mon   # targeted",
+     "sudo aireplay-ng --deauth 0 -a <AP> wlan0mon   # continuous broadcast (DoS)"
+    ],
+    "caveats": "GATED / destructive. --deauth 0 is a denial of service — never near clinical/live Wi-Fi. Prefer a single targeted burst to prove PMF (802.11w) absence.",
+    "auto": false
+   },
+   {
+    "tool": "mdk4",
+    "signature": null,
+    "applicability": "Broader management-frame stress (deauth/auth-flood/beacon).",
+    "connection": "Monitor-mode adapter.",
+    "commands": [
+     "sudo mdk4 wlan0mon d -c <ch>   # deauth mode",
+     "sudo mdk4 wlan0mon a -a <AP>   # auth DoS"
+    ],
+    "caveats": "GATED. mdk4 is heavy — bench/lab only. If PMF/802.11w is enforced, deauth is rejected (the expected pass).",
+    "auto": false
+   },
+   {
+    "tool": "Aether (Wi-Fi) — pr0t31n",
+    "signature": null,
+    "applicability": "Deauth phase as a resilience check.",
+    "connection": "Monitor-mode adapter.",
+    "commands": [],
+    "caveats": "GATED active phase — authorize + scope. Aether runs deauth ON-by-default by scope; confine to the target BSSID.",
+    "auto": false
+   }
+  ],
+  "KB-RFS-01": [
+   {
+    "tool": "HackRF (hackrf_sweep) + heatmap",
+    "signature": "hackrf",
+    "applicability": "Wide RF environment survey + active-emission mapping.",
+    "connection": "HackRF + wideband antenna.",
+    "commands": [
+     "hackrf_sweep -f 1:6000 -w sweep.csv   # 1 MHz-6 GHz power sweep",
+     "# hackrf_sweep | heatmap.py (soapy_power/qspectrumanalyzer) for a waterfall"
+    ],
+    "caveats": "Passive. Catalogue every emitter around the DUT; cross-ref to its declared radios to spot undocumented emissions.",
+    "auto": true
+   },
+   {
+    "tool": "RTL-SDR + rtl_power",
+    "signature": "rtl_sdr",
+    "applicability": "Low-cost survey of 24-1766 MHz.",
+    "connection": "RTL-SDR dongle.",
+    "commands": [
+     "rtl_power -f 24M:1766M:1M -i 30 -g 40 survey.csv",
+     "heatmap.py survey.csv survey.png"
+    ],
+    "caveats": "Band-limited vs HackRF; chain multiple ranges. Receive-only.",
+    "auto": true
+   },
+   {
+    "tool": "SDRangel",
+    "signature": null,
+    "applicability": "GUI multi-band survey + per-signal demod.",
+    "connection": "HackRF/RTL-SDR/USRP.",
+    "commands": [
+     "# SDRangel: Spectrum Analyzer plugin across bands; annotate detected channels"
+    ],
+    "caveats": "Interactive; good for documenting the emission map with screenshots as evidence.",
+    "auto": false
+   }
+  ],
+  "KB-RFS-02": [
+   {
+    "tool": "Universal Radio Hacker (URH)",
+    "signature": null,
+    "applicability": "Blind signal ID + demodulation of an unknown emission.",
+    "connection": "HackRF/RTL-SDR capture.",
+    "commands": [
+     "# URH: Interpretation -> auto-detect modulation (ASK/FSK/PSK) + symbol rate -> decode bits/fields"
+    ],
+    "caveats": "Best end-to-end blind-signal workflow. Start from the RFS-01 survey center freq.",
+    "auto": false
+   },
+   {
+    "tool": "inspectrum + GQRX",
+    "signature": null,
+    "applicability": "Visual symbol/timing measurement for hand-decoding.",
+    "connection": "HackRF/RTL-SDR capture (GQRX records to IQ).",
+    "commands": [
+     "gqrx   # tune + record baseband IQ",
+     "inspectrum capture.cfile   # measure symbol rate, mark bits"
+    ],
+    "caveats": "inspectrum is ideal for measuring the symbol period + framing before writing a decoder.",
+    "auto": false
+   }
+  ],
+  "KB-CEL-01": [
+   {
+    "tool": "AT commands (mmcli / minicom)",
+    "signature": null,
+    "applicability": "Identify the modem RAT + passively read identity (IMEI/IMSI/cell).",
+    "connection": "Serial/USB AT port of the device's cellular modem.",
+    "commands": [
+     "mmcli -L; mmcli -m 0   # ModemManager: model, supported modes, current RAT",
+     "minicom -D /dev/ttyUSB2 ; ATI; AT+COPS?; AT+CGMI; AT+CIMI; AT+CGSN"
+    ],
+    "caveats": "Read-only. AT+CIMI (IMSI) may need the SIM unlocked. Identifies 2G/3G/4G/5G capability + current serving tech.",
+    "auto": false
+   },
+   {
+    "tool": "QCSuper / SCAT (diag)",
+    "signature": null,
+    "applicability": "Passive layer-3 capture from a Qualcomm/MTK modem diag port.",
+    "connection": "Device modem in DIAG mode (USB).",
+    "commands": [
+     "python3 qcsuper.py --adb --pcap-dump cell.pcap   # or --usb-modem",
+     "# SCAT: python3 scat.py -t qc -s /dev/ttyUSB0 -F cell.pcap"
+    ],
+    "caveats": "Passive identity enumeration (serving cell, neighbor list). Needs diag access; vendor-locked on many devices.",
+    "auto": false
+   }
+  ],
+  "KB-CEL-02": [
+   {
+    "tool": "srsRAN + BladeRF/USRP (shielded rogue BTS)",
+    "signature": null,
+    "applicability": "Rogue base-station attachment susceptibility.",
+    "connection": "BladeRF x40 / USRP B210 running srsRAN eNB/gNB, inside a Faraday enclosure.",
+    "commands": [
+     "# srsenb with a cloned MCC/MNC/TAC; observe if the device attaches to the rogue cell",
+     "srsepc & srsenb enb.conf"
+    ],
+    "caveats": "EXTREME CAUTION — SHIELDED/FARADAY ENCLOSURE MANDATORY, authorized only. Transmitting a cellular cell over the air is illegal. Tests 2G-downgrade / fake-cell acceptance + whether the device rejects it.",
+    "auto": false
+   },
+   {
+    "tool": "YateBTS + BladeRF (2G)",
+    "signature": null,
+    "applicability": "2G rogue-BTS downgrade test.",
+    "connection": "BladeRF + YateBTS, shielded.",
+    "commands": [
+     "# YateBTS NIB: set MCC/MNC; watch for IMSI attach from the DUT"
+    ],
+    "caveats": "EXTREME CAUTION. Shielded, authorized. A device that refuses 2G or detects the fake cell is the pass.",
+    "auto": false
+   }
+  ],
+  "KB-GNS-01": [
+   {
+    "tool": "HackRF + gps-sdr-sim (shielded)",
+    "signature": "hackrf",
+    "applicability": "GNSS spoofing resilience — inject a simulated GPS scenario.",
+    "connection": "HackRF into the GNSS antenna port via attenuator, or in a shielded enclosure.",
+    "commands": [
+     "gps-sdr-sim -e brdc.n -l <lat>,<lon>,<alt> -o gpssim.bin -s 2600000",
+     "hackrf_transfer -t gpssim.bin -f 1575420000 -s 2600000 -a 1 -x 0"
+    ],
+    "caveats": "EXTREME CAUTION — SHIELDED / CONDUCTED-INJECTION ONLY, authorized. Spoofing GPS over the air is illegal + dangerous. Tests whether the device detects spoofing / holds a fix.",
+    "auto": false
+   },
+   {
+    "tool": "u-blox u-center (monitoring)",
+    "signature": null,
+    "applicability": "Observe the receiver's reaction (fix jump, C/N0, spoofing flags).",
+    "connection": "u-center to the GNSS receiver's UART/USB.",
+    "commands": [
+     "# u-center: watch position jump, UBX-NAV-STATUS spoofing/jamming indicators, C/N0 bars"
+    ],
+    "caveats": "Read-only monitor paired with the (shielded) spoof source. u-blox M8+/F9 report jam/spoof flags.",
+    "auto": false
+   }
+  ],
+  "KB-FWA-01": [
+   {
+    "tool": "binwalk / unblob + trufflehog",
+    "signature": null,
+    "applicability": "Firmware static analysis + secret extraction.",
+    "connection": "Off-target firmware image.",
+    "commands": [
+     "unblob firmware.bin -e ext/   # or: binwalk -Me firmware.bin",
+     "grep -rniE 'password|api[_-]?key|secret|BEGIN .*PRIVATE KEY' ext/",
+     "trufflehog filesystem ext/ --only-verified"
+    ],
+    "caveats": "Run extraction in a sandbox. High flat entropy -> encrypted (reassess). Never commit extracted secrets.",
+    "auto": false
+   },
+   {
+    "tool": "Isotope — pr0t31n",
+    "signature": null,
+    "applicability": "Offline, read-only all-in-one: strings, entropy, metadata, secret + IOC extraction.",
+    "connection": "Firmware image / extracted files.",
+    "commands": [
+     "# Isotope analyses the image: entropy/packing, embedded certs/keys, secrets, ELF/Squashfs parsing"
+    ],
+    "caveats": "Never executes the sample, never touches the network — safe for device-extracted firmware. See the isotope skill.",
+    "auto": false
+   }
+  ],
+  "KB-FWA-02": [
+   {
+    "tool": "FirmAE / firmadyne",
+    "signature": null,
+    "applicability": "Firmware emulation + dynamic analysis of Linux-based images.",
+    "connection": "Extracted rootfs in the emulator.",
+    "commands": [
+     "sudo ./run.sh -r <brand> firmware.bin   # FirmAE: emulate + bring up the web UI",
+     "# then scan the emulated host (nmap/nuclei) as a live target"
+    ],
+    "caveats": "Emulation success varies by architecture/peripherals. Run in an isolated VM/network.",
+    "auto": false
+   },
+   {
+    "tool": "QEMU (manual)",
+    "signature": null,
+    "applicability": "Hand-emulate a binary/rootfs when FirmAE fails.",
+    "connection": "Extracted rootfs + matching QEMU.",
+    "commands": [
+     "qemu-system-arm -M <machine> -kernel <k> -drive ...   # or qemu-<arch> + chroot for a single binary",
+     "qemu-arm -L ext/ ext/usr/bin/httpd"
+    ],
+    "caveats": "Isolated network. Useful to run one service under a debugger (gdb-multiarch).",
+    "auto": false
+   }
+  ]
+ },
+ "by_interface": {
+  "Network Attack Surface and Vulnerability Review": [
+   "TC-008",
+   "TC-009",
+   "TC-010",
+   "TC-011",
+   "TC-012",
+   "TC-013",
+   "TC-014",
+   "TC-015",
+   "TC-016",
+   "TC-017",
+   "DISC-01",
+   "DISC-02",
+   "MC-FUZZ-01",
+   "MC-STACK-01"
+  ],
+  "USB Interface Exposure": [
+   "TC-022",
+   "TC-023",
+   "TC-024",
+   "TC-025",
+   "TC-026",
+   "MITM-USB-01",
+   "USBX-01",
+   "USBX-02",
+   "USBX-03",
+   "QV-USB-01",
+   "QV-USB-02",
+   "QV-USB-03"
+  ],
+  "Serial Port Exposure": [
+   "TC-032",
+   "TC-033",
+   "TC-034"
+  ],
+  "Ethernet Port Exposure": [
+   "TC-035",
+   "TC-036",
+   "TC-037",
+   "TC-038",
+   "TC-039"
+  ],
+  "RFID Interface Exposure": [
+   "TC-043",
+   "TC-044",
+   "QV-RFID-01",
+   "QV-RFID-02"
+  ],
+  "CAN Bus Interface Exposure": [
+   "TC-045",
+   "TC-046",
+   "TC-047",
+   "TC-048",
+   "XROBOT-CAN-01",
+   "XROBOT-CAN-02",
+   "XROBOT-ES-01",
+   "XROBOT-MOT-01",
+   "XROBOT-ID-01",
+   "XROBOT-DOS-01"
+  ],
+  "Zigbee Interface Exposure": [
+   "TC-049",
+   "XGEN-ZIGBEE-01"
+  ],
+  "Bluetooth BLE Security": [
+   "TC-050",
+   "TC-051",
+   "TC-052",
+   "TC-053",
+   "XLAB-02",
+   "MC-BLE-SWEYN-01",
+   "MC-BLE-AURACAST-01"
+  ],
+  "Wireless Network Wi-Fi Security": [
+   "TC-054",
+   "TC-055",
+   "TC-056",
+   "TC-057",
+   "TC-058",
+   "TC-059",
+   "XGEN-WIFI-01",
+   "QV-WIFI-01"
+  ],
+  "JTAG / Debug Interface Exposure": [
+   "TC-060",
+   "TC-061",
+   "TC-062"
+  ],
+  "UWB Protocol Security": [
+   "TC-063",
+   "TC-064",
+   "TC-065",
+   "TC-066",
+   "TC-067"
+  ],
+  "USB Port Exposure — Granular": [
+   "TC-071",
+   "TC-072",
+   "TC-073",
+   "TC-074",
+   "TC-075",
+   "TC-076",
+   "TC-077",
+   "TC-078",
+   "TC-079",
+   "TC-080",
+   "TC-081"
+  ],
+  "Network Service Security": [
+   "TC-105",
+   "TC-106",
+   "TC-107",
+   "TC-108",
+   "TC-109",
+   "TC-110",
+   "MC-MQTT-01",
+   "MC-COAP-01",
+   "MC-AMQP-01",
+   "MC-NTP-01",
+   "MC-BACKDOOR-01"
+  ],
+  "Sub-GHz RF Security": [
+   "TC-111",
+   "TC-112",
+   "TC-113",
+   "TC-114",
+   "TC-115"
+  ],
+  "Z-Wave Security": [
+   "TC-116",
+   "TC-117",
+   "TC-118"
+  ],
+  "LoRa / LoRaWAN Security": [
+   "TC-119",
+   "TC-120",
+   "TC-121"
+  ],
+  "Smart Card / PC-SC Security": [
+   "TC-122",
+   "TC-123",
+   "TC-124"
+  ],
+  "SPI Flash / Firmware Extraction": [
+   "TC-125",
+   "TC-126"
+  ],
+  "Serial Console Authentication": [
+   "TC-127"
+  ],
+  "DICOM Imaging / PACS": [
+   "TC-128",
+   "TC-129",
+   "XIMG-MWL-01",
+   "XIMG-RT-01",
+   "MED-DICOM-01",
+   "MED-DICOM-02",
+   "MED-DICOM-03",
+   "MED-DICOM-04"
+  ],
+  "HL7 v2 / MLLP Clinical Messaging": [
+   "TC-130",
+   "MED-HL7-01",
+   "MED-HL7-02",
+   "MED-HL7-03"
+  ],
+  "FHIR / SMART-on-FHIR API": [
+   "TC-131",
+   "TC-132",
+   "MED-FHIR-01",
+   "MED-FHIR-02",
+   "MED-FHIR-03",
+   "MED-FHIR-04"
+  ],
+  "Bluetooth Classic (BR/EDR) Security": [
+   "TC-135",
+   "QV-BTC-01"
+  ],
+  "JTAG / SWD Debug Interface": [
+   "TC-136",
+   "TC-137"
+  ],
+  "Interface Identification & Characterization": [
+   "TC-156",
+   "TC-157",
+   "TC-158",
+   "TC-159",
+   "TC-160",
+   "TC-161"
+  ],
+  "I2C Bus Exposure": [
+   "TC-164",
+   "TC-165",
+   "TC-166",
+   "QV-I2C-01"
+  ],
+  "Firmware Analysis & Emulation": [
+   "MC-ROLLBACK-01",
+   "MC-XKEY-01",
+   "MC-SBOM-01",
+   "KB-FWA-01",
+   "KB-FWA-02"
+  ],
+  "Infrared (IR) Control": [
+   "QV-IR-01",
+   "QV-IR-02"
+  ],
+  "iButton / 1-Wire": [
+   "QV-IB-01"
+  ],
+  "RF Spectrum Survey & Signal ID": [
+   "KB-RFS-01",
+   "KB-RFS-02"
+  ],
+  "Cellular / Mobile Radio (2G/3G/4G/5G/NB-IoT)": [
+   "KB-CEL-01",
+   "KB-CEL-02"
+  ],
+  "GNSS / GPS": [
+   "KB-GNS-01"
+  ]
+ }
+}

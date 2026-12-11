@@ -542,6 +542,68 @@ def cycle12_i2c_sd():
     check("sd triage: benign file not flagged", "readme.txt" not in str(tr))
 
 
+def cycle13_tool_selection():
+    """Guided + auto tool selection: pure decision logic, data file integrity,
+    and reconciliation of DETECTED_TOOL_CFG / tool_variants signatures / RF rosters."""
+    print("\n== Cycle 13: tool-variant selection (guided + auto) ==")
+    d = gbx._tool_decision
+    check("decision: none attached, no desc -> none", d([], None) == ("none", None))
+    check("decision: one attached -> auto", d(["jlink"], None) == ("auto", "jlink"))
+    check("decision: several attached -> prompt",
+          d(["jlink", "stlink"], None)[0] == "prompt" and
+          set(d(["jlink", "stlink"], None)[1]) == {"jlink", "stlink"})
+    check("decision: desc pins when <=1 attached", d([], "stlink") == ("desc", "stlink"))
+    check("decision: desc ignored when several attached (operator chooses)",
+          d(["jlink", "ft2232"], "jlink")[0] == "prompt")
+
+    # data file loaded at import
+    check("tool_variants data loaded", len(gbx.TOOL_VARIANTS) > 100)
+    check("by_interface index loaded", len(gbx.TOOL_VARIANTS_BY_INTERFACE) > 20)
+
+    # every signature used anywhere is a real HW_SIGNATURES key (catch typos)
+    sigs = {v.get("signature") for vs in gbx.TOOL_VARIANTS.values() for v in vs
+            if v.get("signature")}
+    bad = [s for s in sigs if s not in gbx.HW_SIGNATURES]
+    check("all tool_variant signatures are valid HW_SIGNATURES keys", not bad)
+
+    # every DETECTED_TOOL_CFG signature is valid, and reconciles to a tool_variant
+    cfg_keys = {k for kind in gbx.DETECTED_TOOL_CFG.values() for k in kind}
+    check("DETECTED_TOOL_CFG keys all valid",
+          all(k in gbx.HW_SIGNATURES for k in cfg_keys))
+    check("DETECTED_TOOL_CFG jtag keys each have a tool_variant",
+          all(k in sigs for k in gbx.DETECTED_TOOL_CFG["jtag"]))
+
+    # the JTAG targeting path resolves: TC-060 carries jlink/stlink/ft2232/buspirate
+    jtag_sigs = {v.get("signature") for v in gbx.TOOL_VARIANTS.get("TC-060", [])}
+    check("TC-060 has jlink+stlink variants",
+          {"jlink", "stlink"}.issubset(jtag_sigs))
+
+    # RF-roster reconciliation (step 3): the _*_HARDWARE rosters are the RICHER
+    # hardware list; HW_SIGNATURES is the auto-detect subset. We do NOT require every
+    # roster id to have a signature (many tools are prompt-only by design). We DO
+    # require the reverse to be sound and report the auto-detect coverage gap.
+    sig_ids = {(v.lower(), p.lower())
+               for s in gbx.HW_SIGNATURES.values() for (v, p) in s.get("ids", [])}
+    roster_ids = covered = 0
+    no_sig = []
+    for roster in ("_BT_HARDWARE", "_WIFI_HARDWARE", "_SUBGHZ_HARDWARE",
+                   "_ZWAVE_HARDWARE", "_LORA_HARDWARE", "_UWB_HARDWARE"):
+        for h in getattr(gbx, roster, []):
+            ids = h.get("usb_ids") or []
+            if not ids:
+                continue
+            roster_ids += 1
+            if any((str(v).lower(), str(p).lower()) in sig_ids for (v, p) in ids):
+                covered += 1
+            else:
+                no_sig.append(f"{roster}:{h.get('label','?')[:22]}")
+    # sanity: the rosters are non-empty and SOME are auto-detectable
+    check("RF rosters present and partly auto-detectable",
+          roster_ids > 0 and covered > 0)
+    print(f"    auto-detect coverage: {covered}/{roster_ids} RF-roster tools have a "
+          f"HW_SIGNATURES entry; {len(no_sig)} are prompt-only (expected).")
+
+
 if __name__ == "__main__":
     cycle0_predicates()
     cycle0_fhir_live()
@@ -559,6 +621,7 @@ if __name__ == "__main__":
     cycle10_openvas_parse()
     cycle11_identification()
     cycle12_i2c_sd()
+    cycle13_tool_selection()
     print(f"\n==== SMOKE RESULT: {len(PASS)} passed, {len(FAIL)} failed ====")
     if FAIL:
         print("FAILURES:", FAIL); sys.exit(1)

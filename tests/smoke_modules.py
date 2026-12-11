@@ -10,7 +10,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 GB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "gearbox.py")
 spec = importlib.util.spec_from_file_location("gbx", GB)
-gbx = importlib.util.module_from_spec(spec); spec.loader.exec_module(gbx)
+gbx = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = gbx  # Py3.14: dataclasses resolves annotations via sys.modules[cls.__module__]; must be registered before exec
+spec.loader.exec_module(gbx)
 
 PASS, FAIL = [], []
 def check(name, cond):

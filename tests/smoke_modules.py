@@ -249,6 +249,26 @@ def cycle3_jtag():
               "Warn : read-out protection is enabled, access denied\n")
     check("jtag: debug access LOCKED (RDP/sticky)", gbx._jtag_debug_access_open(locked) is False)
     check("jtag: debug access empty -> False", gbx._jtag_debug_access_open("") is False)
+    # --- Raspberry Pi GPIO JTAG fallback (pure cfg builder + gating) ---
+    c5 = gbx._rpi_openocd_gpio_cfg(5, transport="jtag")
+    check("rpi5 cfg: linuxgpiod driver", "adapter driver linuxgpiod" in c5)
+    check("rpi5 cfg: chip + tck pin", "adapter gpio tck -chip 4 11" in c5)
+    check("rpi5 cfg: jtag transport", "transport select jtag" in c5)
+    c4 = gbx._rpi_openocd_gpio_cfg(4, transport="jtag")
+    check("rpi4 cfg: bcm2835gpio driver", "adapter driver bcm2835gpio" in c4)
+    check("rpi4 cfg: peripheral_base", "0xFE000000" in c4)
+    check("rpi4 cfg: tck pin (no -chip)", "adapter gpio tck 11" in c4)
+    cs = gbx._rpi_openocd_gpio_cfg(5, transport="swd")
+    check("rpi swd cfg: swclk + swd transport",
+          "swclk" in cs and "transport select swd" in cs)
+    # gating: off a Pi (CI/dev host) the fallback must NOT engage
+    is_pi, gen, model = gbx._rpi_model()
+    if not is_pi:
+        elig, g2, m2, reason = gbx._rpi_jtag_fallback_eligible("/usr/bin/openocd")
+        check("rpi gate: not eligible off-target", elig is False and "Raspberry Pi" in reason)
+    # no openocd -> never eligible, even hypothetically
+    el2 = gbx._rpi_jtag_fallback_eligible("")[0]
+    check("rpi gate: no openocd -> not eligible", el2 is False)
 
 def cycle4_usb_mitm():
     print("\n== Cycle 4: USB MITM usbproxy summarizer ==")

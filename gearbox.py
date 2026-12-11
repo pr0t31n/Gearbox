@@ -21690,6 +21690,75 @@ def _rj45_link_state(carrier_text: str = "", ethtool_text: str = "",
     return "unknown"
 
 
+# ── Raspberry Pi GPIO JTAG/SWD bit-bang fallback ───────────────────────────
+# Used ONLY when Gearbox itself runs ON a Pi 4B/5 and no USB debug probe is
+# attached: the Pi's own GPIO header becomes the last-resort OpenOCD adapter.
+# Standard pinout (BCM numbering). The operator must confirm the target is wired
+# to these pins; mis-wiring yields a false "no chain". The interactive pinout
+# confirmation prompt rides on the Phase-3 manual-test-case engine.
+_RPI_JTAG_PINOUT = {"tck": 11, "tms": 25, "tdi": 10, "tdo": 9, "trst": 7, "srst": 24}
+_RPI_SWD_PINOUT  = {"swclk": 25, "swdio": 24, "srst": 18}
+
+
+def _rpi_model():
+    """Return (is_pi, generation, model_str). generation is 4 or 5 for a Pi 4/5,
+    else None. Reads the device-tree model; returns (False, None, "") off a Pi.
+    Pure-ish (reads one file) so the gating logic is testable off-target."""
+    try:
+        with open("/proc/device-tree/model", "rb") as fh:
+            model = fh.read().decode("utf-8", "replace").rstrip("\x00").strip()
+    except Exception:
+        return (False, None, "")
+    low = model.lower()
+    if "raspberry pi" not in low:
+        return (False, None, model)
+    gen = 5 if "raspberry pi 5" in low else 4 if "raspberry pi 4" in low else None
+    return (True, gen, model)
+
+
+def _rpi_openocd_gpio_cfg(generation, *, transport="jtag", pinout=None, gpiochip=4):
+    """Pure: build an OpenOCD interface cfg for Pi GPIO bit-bang.
+    Pi 5 -> linuxgpiod (GPIOs behind the RP1, default gpiochip4); Pi 4 ->
+    bcm2835gpio (peripheral_base 0xFE000000). Uses the unified `adapter gpio`
+    syntax (OpenOCD >= 0.12). Caller writes the returned text to a .cfg file."""
+    pins = pinout or (_RPI_SWD_PINOUT if transport == "swd" else _RPI_JTAG_PINOUT)
+    sig_order = (["swclk", "swdio", "srst"] if transport == "swd"
+                 else ["tck", "tms", "tdi", "tdo", "trst", "srst"])
+    lines = []
+    if generation == 5:
+        lines.append("adapter driver linuxgpiod")
+        for sig in sig_order:
+            if sig in pins:
+                lines.append(f"adapter gpio {sig} -chip {gpiochip} {pins[sig]}")
+    else:  # Pi 4 (and earlier 40-pin models) via bcm2835gpio
+        lines.append("adapter driver bcm2835gpio")
+        lines.append("bcm2835gpio peripheral_base 0xFE000000")
+        lines.append("bcm2835gpio speed_coeffs 236181 60")
+        for sig in sig_order:
+            if sig in pins:
+                lines.append(f"adapter gpio {sig} {pins[sig]}")
+    lines.append(f"transport select {transport}")
+    lines.append("adapter speed 100")
+    return "\n".join(lines) + "\n"
+
+
+def _rpi_jtag_fallback_eligible(openocd_path):
+    """True when a Pi-GPIO JTAG fallback should be attempted: running ON a Pi
+    4B/5, openocd present, and at least one gpiochip character device exists.
+    Returns (eligible, generation, model, reason)."""
+    import glob as _glob
+    is_pi, gen, model = _rpi_model()
+    if not is_pi:
+        return (False, None, model, "not running on a Raspberry Pi")
+    if gen not in (4, 5):
+        return (False, gen, model, f"unsupported Pi generation ({model})")
+    if not openocd_path:
+        return (False, gen, model, "openocd not available")
+    if not _glob.glob("/dev/gpiochip*"):
+        return (False, gen, model, "no /dev/gpiochip* present")
+    return (True, gen, model, "")
+
+
 class JtagDetectModule(BaseModule):
     name        = "JtagDetect"
     description = "Probe for JTAG/SWD chain via openocd"
@@ -21710,13 +21779,44 @@ class JtagDetectModule(BaseModule):
                               f"target's debug pads at [{self.ctx.instance_loc}]."),
                 photo_subject=f"JTAG/SWD probe connected at [{self.ctx.instance_loc}]",
                 timeout=180)
-            if not desc:
-                self._mark_skipped("No JTAG/SWD probe connected (operator skipped)")
-                return
-            # Remediation: install openocd if missing before giving up.
+            # Resolve openocd up-front — needed for a USB probe AND for the
+            # Raspberry Pi GPIO fallback. Install if missing before giving up.
             openocd = _shu.which("openocd")
             if not openocd and _hw_ensure_cli("openocd", apt="openocd", context="jtag"):
                 openocd = _shu.which("openocd")
+
+            pi_cfg = None
+            if not desc:
+                # No USB debug probe acquired. If Gearbox is running ON a Pi 4B/5
+                # with openocd + a gpiochip, fall back to the Pi's own GPIO header
+                # as a bit-bang adapter (last resort). Otherwise honest-skip.
+                elig, gen, model, reason = _rpi_jtag_fallback_eligible(openocd)
+                if elig:
+                    out_cfg = out_dir / "openocd_rpi_gpio.cfg"
+                    cfg_text = _rpi_openocd_gpio_cfg(gen, transport="jtag")
+                    out_cfg.write_text(cfg_text, encoding="utf-8")
+                    pi_cfg = out_cfg
+                    drv = "linuxgpiod" if gen == 5 else "bcm2835gpio"
+                    pins = _RPI_JTAG_PINOUT
+                    self._observe(
+                        title=(f"JTAG probe fallback — Raspberry Pi {gen} GPIO bit-bang "
+                               f"(openocd {drv}) — {self.ctx.instance_key}"),
+                        description=(
+                            f"No USB JTAG/SWD probe was attached; Gearbox is running on "
+                            f"{model} and fell back to the Pi's own GPIO header via "
+                            f"openocd {drv}. STANDARD pinout assumed (BCM numbering): "
+                            f"TCK=GPIO{pins['tck']} TMS=GPIO{pins['tms']} "
+                            f"TDI=GPIO{pins['tdi']} TDO=GPIO{pins['tdo']} "
+                            f"TRST=GPIO{pins['trst']} SRST=GPIO{pins['srst']}; 3.3V only, "
+                            f"100 kHz. CONFIRM the target's debug pads are wired to these "
+                            f"GPIOs before trusting a negative result — mis-wiring reads as "
+                            f"'no chain'. On Pi 5 verify the gpiochip (often gpiochip4)."),
+                        tool="openocd", output_file=str(out_cfg),
+                        output_text=cfg_text, risk="Informational")
+                else:
+                    self._mark_skipped(f"No JTAG/SWD probe connected ({reason})")
+                    return
+
             if not openocd:
                 self.ctx.findings.create(
                     ctx=self.ctx,
@@ -21730,12 +21830,14 @@ class JtagDetectModule(BaseModule):
                     ip="", port=str(self.ctx.instance_loc))
                 self._mark_complete("JTAG/SWD SKIPPED — openocd not installed")
                 return
-            # Try a chain probe with a couple of common interface scripts.
+            # Try a chain probe with a couple of common interface scripts, or the
+            # Pi-GPIO fallback cfg when running on a Pi with no USB probe.
             # ST-Link V2 is tried first (openocd interface/stlink.cfg); Bus Pirate
             # and J-Link/Olimex follow.
-            interface_scripts = ["interface/stlink.cfg", "interface/jlink.cfg",
+            interface_scripts = ([str(pi_cfg)] if pi_cfg else
+                                 ["interface/stlink.cfg", "interface/jlink.cfg",
                                   "interface/buspirate.cfg",
-                                  "interface/ftdi/olimex-arm-usb-tiny-h.cfg"]
+                                  "interface/ftdi/olimex-arm-usb-tiny-h.cfg"])
             timeout = _gb_resolve_timeout("openocd", 3 * 3600)
             working_iface = None
             for iface in interface_scripts:

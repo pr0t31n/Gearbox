@@ -1,0 +1,962 @@
+{
+ "schema_version": "1.0",
+ "description": "Raspberry-Pi-only (4B/5) execution profile for the Gearbox/KB test-case catalog: which categories a bare Pi covers via GPIO/USB/Ethernet with no additional tools, the 40-pin coexistence map, and the technique library. Per-case Pi procedures live in the device-testing KB pi_playbook table and ~/raspberry-pi-only-testing.html. Additive/informational; does not define Gearbox modules or affect the Gauntlet mirror.",
+ "generated": "2026-12-10",
+ "kb_version": "1.23.0",
+ "totals": {
+  "cases": 328,
+  "pi_native_yes": 193,
+  "partial": 48,
+  "needs_external_gear": 87,
+  "pct_pi_native": 58.8,
+  "pct_incl_partial": 73.5,
+  "pi4b_only_cases": 34,
+  "note": "Pi 5 USB-C is power-only; USB-gadget & 3.5mm-audio cases are Pi-4B-only."
+ },
+ "safety": "GPIO is 3.3V and NOT 5V tolerant; common ground first; never back-power the target; read-only/listen-only by default; transmit/halt/Set ops are authorization-gated; non-clinical targets only.",
+ "coexistence_pin_map": {
+  "I2C": [
+   [
+    "SDA",
+    "GPIO2",
+    "pin3"
+   ],
+   [
+    "SCL",
+    "GPIO3",
+    "pin5"
+   ],
+   [
+    "GND",
+    "-",
+    "pin6/9/14/20/25/30/34/39"
+   ],
+   [
+    "VREF-sense",
+    "3V3",
+    "pin1"
+   ]
+  ],
+  "UART": [
+   [
+    "TXD->target RXD",
+    "GPIO14",
+    "pin8"
+   ],
+   [
+    "RXD->target TXD",
+    "GPIO15",
+    "pin10"
+   ],
+   [
+    "GND",
+    "-",
+    "pin6"
+   ]
+  ],
+  "SPI": [
+   [
+    "MOSI->SI/IO0",
+    "GPIO10",
+    "pin19"
+   ],
+   [
+    "MISO->SO/IO1",
+    "GPIO9",
+    "pin21"
+   ],
+   [
+    "SCLK->CLK",
+    "GPIO11",
+    "pin23"
+   ],
+   [
+    "CE0->CS#",
+    "GPIO8",
+    "pin24"
+   ],
+   [
+    "CE1->CS#(2)",
+    "GPIO7",
+    "pin26"
+   ],
+   [
+    "GND",
+    "-",
+    "pin25"
+   ],
+   [
+    "VCC-sense",
+    "3V3",
+    "pin17"
+   ]
+  ],
+  "OW": [
+   [
+    "DQ (1-Wire data, +4.7k pullup to 3V3)",
+    "GPIO4",
+    "pin7"
+   ],
+   [
+    "GND",
+    "-",
+    "pin9"
+   ]
+  ],
+  "SWD": [
+   [
+    "SWCLK",
+    "GPIO25",
+    "pin22"
+   ],
+   [
+    "SWDIO",
+    "GPIO24",
+    "pin18"
+   ],
+   [
+    "nRST",
+    "GPIO23",
+    "pin16"
+   ],
+   [
+    "GND",
+    "-",
+    "pin20"
+   ]
+  ],
+  "JTAG": [
+   [
+    "TCK",
+    "GPIO25",
+    "pin22"
+   ],
+   [
+    "TMS",
+    "GPIO24",
+    "pin18"
+   ],
+   [
+    "TDI",
+    "GPIO27",
+    "pin13"
+   ],
+   [
+    "TDO",
+    "GPIO22",
+    "pin15"
+   ],
+   [
+    "nTRST",
+    "GPIO23",
+    "pin16"
+   ],
+   [
+    "GND",
+    "-",
+    "pin20"
+   ]
+  ],
+  "JTAGENUM": [
+   [
+    "probe ch0..ch8 (brute unknown pinout)",
+    "GPIO5,6,12,13,16,19,20,21,26",
+    "pin29,31,32,33,36,35,38,40,37"
+   ],
+   [
+    "GND (common)",
+    "-",
+    "pin30/34/39"
+   ]
+  ],
+  "ETH": [
+   [
+    "RJ45 Gigabit (built-in NIC eth0)",
+    "-",
+    "RJ45"
+   ]
+  ],
+  "USBG": [
+   [
+    "USB-C data/OTG gadget (dwc2) \u2014 Pi 4B only",
+    "-",
+    "USB-C"
+   ]
+  ],
+  "USBH": [
+   [
+    "USB-A host ports (enumerate target USB)",
+    "-",
+    "USB-A x4"
+   ]
+  ],
+  "AUDIO": [
+   [
+    "3.5mm TRRS line-out (Pi 4B jack) -> target line-in",
+    "-",
+    "3.5mm"
+   ]
+  ],
+  "BLE": [
+   [
+    "built-in Bluetooth (hci0)",
+    "-",
+    "on-board radio"
+   ]
+  ],
+  "WIFI": [
+   [
+    "built-in Wi-Fi (wlan0; monitor/inject via nexmon on Pi 4B)",
+    "-",
+    "on-board radio"
+   ]
+  ],
+  "SW": [
+   [
+    "no wiring \u2014 software on the Pi",
+    "-",
+    "-"
+   ]
+  ]
+ },
+ "techniques": {
+  "ETHNET": {
+   "name": "Direct-Ethernet network testing",
+   "iface": "ETH",
+   "software": [
+    "nmap",
+    "masscan",
+    "tshark/tcpdump",
+    "responder",
+    "python3 + scapy",
+    "openvas/greenbone (scanner)",
+    "netexec/crackmapexec",
+    "dcmtk/python-hl7/requests for clinical protocols"
+   ]
+  },
+  "SW": {
+   "name": "On-Pi software analysis",
+   "iface": "SW",
+   "software": [
+    "binwalk",
+    "unblob",
+    "firmware-mod-kit",
+    "qemu-user-static + binfmt",
+    "jadx/apktool (static APK triage)",
+    "ghidra (headless)",
+    "python3"
+   ]
+  },
+  "UART": {
+   "name": "Serial/UART console (TTL 3.3V)",
+   "iface": "UART",
+   "software": [
+    "screen / minicom / picocom",
+    "python3 + pyserial",
+    "`dmesg`, `raspi-config` (enable_uart=1)"
+   ]
+  },
+  "I2C": {
+   "name": "I2C bus scan / dump",
+   "iface": "I2C",
+   "software": [
+    "i2c-tools (i2cdetect/i2cget/i2cdump/i2cset)",
+    "python3 + smbus2",
+    "config.txt: dtparam=i2c_arm=on"
+   ]
+  },
+  "SPI": {
+   "name": "SPI NOR flash dump (in-circuit / clip)",
+   "iface": "SPI",
+   "software": [
+    "flashrom (linux_spi driver)",
+    "binwalk",
+    "config.txt: dtparam=spi=on"
+   ]
+  },
+  "JTAG": {
+   "name": "JTAG/SWD debug + JTAGenum pin discovery",
+   "iface": "JTAG",
+   "software": [
+    "OpenOCD (adapter driver: linuxgpiod on Pi5, bcm2835gpio on Pi4)",
+    "JTAGenum (Raspberry-Pi/libgpiod port)",
+    "gdb-multiarch"
+   ]
+  },
+  "OW": {
+   "name": "1-Wire / iButton read (GPIO)",
+   "iface": "OW",
+   "software": [
+    "kernel w1-gpio + w1_therm/w1 overlay",
+    "config.txt: dtoverlay=w1-gpio",
+    "python3"
+   ]
+  },
+  "PINID": {
+   "name": "Connector / pinout identification (non-destructive)",
+   "iface": "JTAGENUM",
+   "software": [
+    "JTAGenum (Pi port)",
+    "python3 + libgpiod (gpiod v2)",
+    "i2c-tools",
+    "UART autobaud script",
+    "(no ADC: voltage/continuity needs a multimeter \u2014 out of Pi scope)"
+   ]
+  },
+  "USBHID": {
+   "name": "USB HID / BadUSB keystroke injection (Pi 4B gadget)",
+   "iface": "USBG",
+   "software": [
+    "Linux USB gadget (libcomposite / configfs)",
+    "Duckencode-style HID scripts",
+    "`modprobe dwc2` + dtoverlay=dwc2"
+   ]
+  },
+  "USBGADGET": {
+   "name": "USB gadget mass-storage / network / class fuzz (Pi 4B)",
+   "iface": "USBG",
+   "software": [
+    "libcomposite (g_mass_storage, g_ether/g_ncm)",
+    "Linux raw-gadget (class emulation/fuzz)",
+    "`dtoverlay=dwc2`"
+   ]
+  },
+  "USBHOST": {
+   "name": "USB host enumeration / usbmon capture",
+   "iface": "USBH",
+   "software": [
+    "usbutils (lsusb)",
+    "usbmon + tshark",
+    "`dmesg`"
+   ]
+  },
+  "AUDIO": {
+   "name": "Audio injection via 3.5mm (Pi 4B jack)",
+   "iface": "AUDIO",
+   "software": [
+    "alsa-utils (aplay)",
+    "sox"
+   ]
+  },
+  "BLE": {
+   "name": "Built-in Bluetooth LE recon",
+   "iface": "BLE",
+   "software": [
+    "bluez (bluetoothctl/hcitool/gatttool)",
+    "python3 + bleak",
+    "btmgmt"
+   ]
+  },
+  "BTC": {
+   "name": "Built-in Bluetooth Classic recon",
+   "iface": "BLE",
+   "software": [
+    "bluez (hcitool scan/inq, sdptool)",
+    "l2ping"
+   ]
+  },
+  "WIFI": {
+   "name": "Built-in Wi-Fi (client + nexmon monitor/inject on Pi 4B)",
+   "iface": "WIFI",
+   "software": [
+    "aircrack-ng suite",
+    "wpa_supplicant",
+    "nexmon firmware patch (Pi 4B bcm43455c0)",
+    "hostapd (rogue AP)"
+   ]
+  },
+  "ROGUE": {
+   "name": "Rogue-device dropbox / NAC bypass",
+   "iface": "ETH",
+   "software": [
+    "nmap",
+    "responder",
+    "macchanger",
+    "python3",
+    "802.1x: wpa_supplicant/marvin / nac-bypass bridge scripts",
+    "autossh reverse tunnel"
+   ]
+  }
+ },
+ "replaces_catalog_tools": [
+  "Bus Pirate (I2C/SPI/UART/1-Wire)",
+  "USB-serial FTDI/CP2102/CH340 (UART)",
+  "J-Link/ST-Link (JTAG/SWD via OpenOCD)",
+  "CH341A programmer (SPI via flashrom)",
+  "JTAGulator (JTAGenum on GPIO)"
+ ],
+ "cannot_do_requires_external": [
+  "any radio: SDR/BLE-sniff/Zigbee/Z-Wave/LoRa/sub-GHz/UWB/cellular/GNSS/RFID/NFC",
+  "CAN controller/PHY",
+  "fault-injection / side-channel rig",
+  "display-capture card (HDMI/DP/VGA in)",
+  "smart-card (PC/SC) reader",
+  "eMMC/UFS reader",
+  "phone/emulator (companion app)",
+  "touchscreen/physical-button actuation"
+ ],
+ "by_category": {
+  "Audio Port Exposure": {
+   "yes": 0,
+   "partial": 1,
+   "no": 0,
+   "techniques": [
+    "AUDIO"
+   ]
+  },
+  "BIOS / UEFI Firmware Setup (Operator-Guided)": {
+   "yes": 1,
+   "partial": 4,
+   "no": 0,
+   "techniques": [
+    "USBHID",
+    "USBGADGET",
+    "SW",
+    "SPI"
+   ]
+  },
+  "Bluetooth BLE Security": {
+   "yes": 0,
+   "partial": 7,
+   "no": 0,
+   "techniques": [
+    "BLE"
+   ]
+  },
+  "Bluetooth Classic (BR/EDR) Security": {
+   "yes": 0,
+   "partial": 2,
+   "no": 0,
+   "techniques": [
+    "BTC"
+   ]
+  },
+  "CAN Bus Interface Exposure": {
+   "yes": 0,
+   "partial": 0,
+   "no": 10,
+   "techniques": []
+  },
+  "Cellular / Mobile Radio (2G/3G/4G/5G/NB-IoT)": {
+   "yes": 0,
+   "partial": 0,
+   "no": 2,
+   "techniques": []
+  },
+  "Clinical Availability, Timing & Alarm Integrity": {
+   "yes": 4,
+   "partial": 2,
+   "no": 0,
+   "techniques": [
+    "ETHNET"
+   ]
+  },
+  "Cloud / Vendor Communications": {
+   "yes": 3,
+   "partial": 0,
+   "no": 0,
+   "techniques": [
+    "ETHNET"
+   ]
+  },
+  "Companion Mobile Application": {
+   "yes": 0,
+   "partial": 0,
+   "no": 3,
+   "techniques": []
+  },
+  "DICOM Imaging / PACS": {
+   "yes": 8,
+   "partial": 0,
+   "no": 0,
+   "techniques": [
+    "ETHNET"
+   ]
+  },
+  "Display Port Exposure": {
+   "yes": 0,
+   "partial": 0,
+   "no": 3,
+   "techniques": []
+  },
+  "Ethernet Port Exposure": {
+   "yes": 5,
+   "partial": 0,
+   "no": 0,
+   "techniques": [
+    "ETHNET"
+   ]
+  },
+  "FHIR / SMART-on-FHIR API": {
+   "yes": 6,
+   "partial": 0,
+   "no": 0,
+   "techniques": [
+    "ETHNET"
+   ]
+  },
+  "Fault Injection / Glitching": {
+   "yes": 0,
+   "partial": 0,
+   "no": 2,
+   "techniques": []
+  },
+  "Firmware Analysis & Emulation": {
+   "yes": 5,
+   "partial": 0,
+   "no": 0,
+   "techniques": [
+    "SW"
+   ]
+  },
+  "Firmware Storage & Analysis": {
+   "yes": 2,
+   "partial": 0,
+   "no": 0,
+   "techniques": [
+    "SPI"
+   ]
+  },
+  "GNSS / GPS": {
+   "yes": 0,
+   "partial": 0,
+   "no": 1,
+   "techniques": []
+  },
+  "HL7 v2 / MLLP Clinical Messaging": {
+   "yes": 4,
+   "partial": 0,
+   "no": 0,
+   "techniques": [
+    "ETHNET"
+   ]
+  },
+  "HMI / Touchscreen (Operator-Guided)": {
+   "yes": 0,
+   "partial": 1,
+   "no": 4,
+   "techniques": [
+    "I2C"
+   ]
+  },
+  "I2C Bus Exposure": {
+   "yes": 4,
+   "partial": 0,
+   "no": 0,
+   "techniques": [
+    "I2C"
+   ]
+  },
+  "ICS / OT Field Protocols": {
+   "yes": 1,
+   "partial": 0,
+   "no": 0,
+   "techniques": [
+    "ETHNET"
+   ]
+  },
+  "IEEE 11073 Personal Health Data": {
+   "yes": 0,
+   "partial": 3,
+   "no": 0,
+   "techniques": [
+    "USBHOST"
+   ]
+  },
+  "IEEE 11073 SDC / DPWS Medical Device": {
+   "yes": 1,
+   "partial": 0,
+   "no": 0,
+   "techniques": [
+    "ETHNET"
+   ]
+  },
+  "In-Line / Man-in-the-Middle Interception": {
+   "yes": 1,
+   "partial": 3,
+   "no": 2,
+   "techniques": [
+    "ETHNET",
+    "UART",
+    "I2C"
+   ]
+  },
+  "Infrared (IR) Control": {
+   "yes": 0,
+   "partial": 0,
+   "no": 2,
+   "techniques": []
+  },
+  "Interface Identification & Characterization": {
+   "yes": 8,
+   "partial": 0,
+   "no": 0,
+   "techniques": [
+    "PINID"
+   ]
+  },
+  "Internal Command Channel (AUTHN)": {
+   "yes": 1,
+   "partial": 0,
+   "no": 0,
+   "techniques": [
+    "UART"
+   ]
+  },
+  "Internal Memory / Storage Security": {
+   "yes": 0,
+   "partial": 1,
+   "no": 2,
+   "techniques": [
+    "SPI"
+   ]
+  },
+  "JTAG / Debug Interface Exposure": {
+   "yes": 6,
+   "partial": 0,
+   "no": 0,
+   "techniques": [
+    "JTAG"
+   ]
+  },
+  "JTAG / SWD Debug Interface": {
+   "yes": 2,
+   "partial": 0,
+   "no": 0,
+   "techniques": [
+    "JTAG"
+   ]
+  },
+  "Kiosk / Interactive UI Breakout": {
+   "yes": 0,
+   "partial": 5,
+   "no": 3,
+   "techniques": [
+    "USBHID"
+   ]
+  },
+  "LoRa / LoRaWAN Security": {
+   "yes": 0,
+   "partial": 0,
+   "no": 3,
+   "techniques": []
+  },
+  "MICS / MedRadio Implant Telemetry": {
+   "yes": 0,
+   "partial": 0,
+   "no": 4,
+   "techniques": []
+  },
+  "Medical Body-Area Network (802.15.6 / ANT+)": {
+   "yes": 0,
+   "partial": 0,
+   "no": 3,
+   "techniques": []
+  },
+  "Medical Inductive / NFC Implant & Sensor": {
+   "yes": 0,
+   "partial": 0,
+   "no": 2,
+   "techniques": []
+  },
+  "Medical Programmer / Interrogator & Home Hub": {
+   "yes": 3,
+   "partial": 0,
+   "no": 1,
+   "techniques": [
+    "PINID",
+    "ETHNET",
+    "SW"
+   ]
+  },
+  "Network Access Control / 802.1X": {
+   "yes": 1,
+   "partial": 0,
+   "no": 0,
+   "techniques": [
+    "ROGUE"
+   ]
+  },
+  "Network Attack Surface and Vulnerability Review": {
+   "yes": 14,
+   "partial": 0,
+   "no": 0,
+   "techniques": [
+    "ETHNET"
+   ]
+  },
+  "Network Pivot Potential": {
+   "yes": 3,
+   "partial": 0,
+   "no": 0,
+   "techniques": [
+    "ETHNET"
+   ]
+  },
+  "Network Service Security": {
+   "yes": 14,
+   "partial": 0,
+   "no": 0,
+   "techniques": [
+    "ETHNET"
+   ]
+  },
+  "Network Traffic Analysis (PCAP)": {
+   "yes": 3,
+   "partial": 0,
+   "no": 0,
+   "techniques": [
+    "ETHNET"
+   ]
+  },
+  "OS / Application Security": {
+   "yes": 23,
+   "partial": 0,
+   "no": 0,
+   "techniques": [
+    "SW"
+   ]
+  },
+  "OTA / Firmware Update Channel": {
+   "yes": 3,
+   "partial": 0,
+   "no": 0,
+   "techniques": [
+    "ETHNET"
+   ]
+  },
+  "Offline System Tampering": {
+   "yes": 4,
+   "partial": 0,
+   "no": 0,
+   "techniques": [
+    "SPI"
+   ]
+  },
+  "Operating System (Local, Operator-Guided)": {
+   "yes": 4,
+   "partial": 0,
+   "no": 0,
+   "techniques": [
+    "UART"
+   ]
+  },
+  "POCT1-A / ASTM Lab Analyzer Link": {
+   "yes": 6,
+   "partial": 0,
+   "no": 0,
+   "techniques": [
+    "ETHNET"
+   ]
+  },
+  "Physical Authentication Controls": {
+   "yes": 2,
+   "partial": 1,
+   "no": 0,
+   "techniques": [
+    "ETHNET",
+    "SW",
+    "USBHID"
+   ]
+  },
+  "Physical Boot Controls": {
+   "yes": 3,
+   "partial": 4,
+   "no": 0,
+   "techniques": [
+    "USBGADGET",
+    "USBHID",
+    "SPI"
+   ]
+  },
+  "Physical Connector & Pinout Identification": {
+   "yes": 10,
+   "partial": 0,
+   "no": 0,
+   "techniques": [
+    "PINID"
+   ]
+  },
+  "Physical Controls / Service Menu": {
+   "yes": 0,
+   "partial": 0,
+   "no": 4,
+   "techniques": []
+  },
+  "Proprietary 2.4 GHz Therapeutic Device Links": {
+   "yes": 0,
+   "partial": 0,
+   "no": 3,
+   "techniques": []
+  },
+  "RF Spectrum Survey & Signal ID": {
+   "yes": 0,
+   "partial": 0,
+   "no": 2,
+   "techniques": []
+  },
+  "RFID Interface Exposure": {
+   "yes": 0,
+   "partial": 0,
+   "no": 4,
+   "techniques": []
+  },
+  "RTLS / Nurse-Call Systems": {
+   "yes": 0,
+   "partial": 1,
+   "no": 0,
+   "techniques": [
+    "ETHNET"
+   ]
+  },
+  "Reconnaissance and Baseline": {
+   "yes": 4,
+   "partial": 0,
+   "no": 0,
+   "techniques": [
+    "ETHNET"
+   ]
+  },
+  "Removable Storage / SD Card Security": {
+   "yes": 0,
+   "partial": 2,
+   "no": 0,
+   "techniques": [
+    "USBHOST"
+   ]
+  },
+  "Rogue Device Placement & Network Access Control": {
+   "yes": 7,
+   "partial": 0,
+   "no": 0,
+   "techniques": [
+    "ROGUE"
+   ]
+  },
+  "SPI Flash / Firmware Extraction": {
+   "yes": 2,
+   "partial": 0,
+   "no": 0,
+   "techniques": [
+    "SPI"
+   ]
+  },
+  "Secure Element / TPM Security": {
+   "yes": 0,
+   "partial": 1,
+   "no": 0,
+   "techniques": [
+    "I2C"
+   ]
+  },
+  "Serial Console Authentication": {
+   "yes": 1,
+   "partial": 0,
+   "no": 0,
+   "techniques": [
+    "UART"
+   ]
+  },
+  "Serial Port Exposure": {
+   "yes": 4,
+   "partial": 0,
+   "no": 0,
+   "techniques": [
+    "UART"
+   ]
+  },
+  "Side-Channel / Power Analysis": {
+   "yes": 1,
+   "partial": 0,
+   "no": 1,
+   "techniques": [
+    "SW"
+   ]
+  },
+  "Smart Card / PC-SC Security": {
+   "yes": 0,
+   "partial": 0,
+   "no": 3,
+   "techniques": []
+  },
+  "Sub-GHz RF Security": {
+   "yes": 0,
+   "partial": 0,
+   "no": 5,
+   "techniques": []
+  },
+  "Thread / Matter / BLE Mesh": {
+   "yes": 0,
+   "partial": 0,
+   "no": 1,
+   "techniques": []
+  },
+  "Traffic Confidentiality": {
+   "yes": 1,
+   "partial": 0,
+   "no": 0,
+   "techniques": [
+    "ETHNET"
+   ]
+  },
+  "USB Interface Exposure": {
+   "yes": 6,
+   "partial": 2,
+   "no": 4,
+   "techniques": [
+    "USBHID",
+    "USBGADGET",
+    "USBHOST"
+   ]
+  },
+  "USB Port Exposure \u2014 Granular": {
+   "yes": 11,
+   "partial": 0,
+   "no": 0,
+   "techniques": [
+    "USBHID"
+   ]
+  },
+  "UWB Protocol Security": {
+   "yes": 0,
+   "partial": 0,
+   "no": 5,
+   "techniques": []
+  },
+  "WMTS Medical Telemetry": {
+   "yes": 0,
+   "partial": 0,
+   "no": 3,
+   "techniques": []
+  },
+  "Wireless Network Wi-Fi Security": {
+   "yes": 0,
+   "partial": 8,
+   "no": 0,
+   "techniques": [
+    "WIFI"
+   ]
+  },
+  "Z-Wave Security": {
+   "yes": 0,
+   "partial": 0,
+   "no": 3,
+   "techniques": []
+  },
+  "Zigbee Interface Exposure": {
+   "yes": 0,
+   "partial": 0,
+   "no": 2,
+   "techniques": []
+  },
+  "iButton / 1-Wire": {
+   "yes": 1,
+   "partial": 0,
+   "no": 0,
+   "techniques": [
+    "OW"
+   ]
+  }
+ },
+ "per_case_reference": "device-testing KB: pi_playbook table (objective/pi_access/procedure/findings_hunted/record), kb_meta.raspberry_pi_profile, knowledge/95-raspberry-pi-only-testing.md; HTML ~/raspberry-pi-only-testing.html"
+}

@@ -1,6 +1,6 @@
 {
  "schema_version": "1.1",
- "description": "Closed-box hardware/embedded device test case catalogue. Interface-organized test cases covering physical, network, USB, serial, display, RFID, CAN bus, Zigbee, Bluetooth, Wi-Fi, Sub-GHz RF, Z-Wave, LoRa/LoRaWAN, smart card, SPI flash/firmware, UWB, JTAG/debug, memory, OS/application, PCAP analysis, and cloud/vendor assessment of embedded devices.",
+ "description": "Closed-box hardware/embedded device test case catalog. Interface-organized test cases covering physical, network, USB, serial, display, RFID, CAN bus, Zigbee, Bluetooth, Wi-Fi, Sub-GHz RF, Z-Wave, LoRa/LoRaWAN, smart card, SPI flash/firmware, UWB, JTAG/debug, memory, OS/application, PCAP analysis, and cloud/vendor assessment of embedded devices.",
  "categories": [
   {
    "name": "Physical Boot Controls",
@@ -681,7 +681,65 @@
       "Attempt to affect device startup by sending character sequences, toggling DTR, and sending Break signals.",
       "Determine whether serial input permits interactive access to a shell, bootloader, or diagnostic interface."
      ],
-     "result": ""
+     "result": "",
+     "tool_options": [
+      "FTDI FT232RL breakout",
+      "CP210x (Silicon Labs) adapter",
+      "CH340 adapter",
+      "PL2303 adapter",
+      "Raspberry Pi 4B/5 GPIO UART"
+     ],
+     "tool_variants": [
+      {
+       "tool": "FTDI FT232RL breakout",
+       "applicability": "Preferred USB-serial adapter; genuine FTDI, stable on Linux. Auto-detected (ftdi_serial).",
+       "connection": "SET THE JUMPER TO 3.3V first (unless the console is 5V). Target TX->adapter RX, target RX->adapter TX, GND->GND. Do NOT connect VCC.",
+       "commands": [
+        "# find the device:",
+        "dmesg | tail -n5   # -> /dev/ttyUSB0",
+        "minicom -D /dev/ttyUSB0 -b 115200   # try 115200,57600,38400,9600",
+        "# or: screen /dev/ttyUSB0 115200"
+       ],
+       "caveats": "Cross TX/RX. Confirm the console voltage with a multimeter (3.3V typical, sometimes 1.8V -> needs a level shifter). Leave VCC unconnected."
+      },
+      {
+       "tool": "CP210x (Silicon Labs) adapter",
+       "applicability": "Common USB-serial adapter; reliable cp210x kernel driver. Auto-detected (cp210x).",
+       "connection": "Same wiring as FTDI: TX<->RX crossed, GND common, no VCC; set 3.3V.",
+       "commands": [
+        "minicom -D /dev/ttyUSB0 -b 115200"
+       ],
+       "caveats": "Some CP2102 clones are fixed-3.3V logic — verify against the target voltage."
+      },
+      {
+       "tool": "CH340 adapter",
+       "applicability": "Cheap USB-serial; ch341 kernel driver. Auto-detected (ch340).",
+       "connection": "Same wiring; confirm the 3.3V/5V jumper or pin.",
+       "commands": [
+        "minicom -D /dev/ttyUSB0 -b 115200"
+       ],
+       "caveats": "Clone quality varies; some CH340 boards drive 5V logic by default — check before connecting a 3.3V console."
+      },
+      {
+       "tool": "PL2303 adapter",
+       "applicability": "Older USB-serial; pl2303 driver. Auto-detected (pl2303).",
+       "connection": "Same wiring; set 3.3V.",
+       "commands": [
+        "minicom -D /dev/ttyUSB0 -b 115200"
+       ],
+       "caveats": "Counterfeit PL2303HX chips are blocked by recent Windows drivers and flaky on Linux; prefer FTDI/CP210x if available."
+      },
+      {
+       "tool": "Raspberry Pi 4B/5 GPIO UART",
+       "applicability": "Manual option when you have only a Pi; also useful inline on a Pi appliance. Native 3.3V UART.",
+       "connection": "3.3V ONLY. Pi TXD=GPIO14(pin8) -> target RX, Pi RXD=GPIO15(pin10) -> target TX, GND=pin6. Enable the UART and free it from the Linux console first.",
+       "commands": [
+        "# enable UART, disable the login console on it (raspi-config / remove console=serial0 from cmdline.txt)",
+        "minicom -D /dev/serial0 -b 115200   # Pi 5/4: /dev/ttyAMA0 or /dev/serial0"
+       ],
+       "caveats": "3.3V only. Disable the Pi's own serial-console getty on that UART or it will fight your session. Pi TX->target RX (crossed)."
+      }
+     ]
     },
     {
      "title": "Serial Port Snooping",
@@ -704,7 +762,65 @@
       "Try alternate baud rates if captured data appears corrupted or unintelligible.",
       "Record all observed traffic for analysis."
      ],
-     "result": ""
+     "result": "",
+     "tool_options": [
+      "FTDI FT232RL breakout",
+      "CP210x (Silicon Labs) adapter",
+      "CH340 adapter",
+      "PL2303 adapter",
+      "Raspberry Pi 4B/5 GPIO UART"
+     ],
+     "tool_variants": [
+      {
+       "tool": "FTDI FT232RL breakout",
+       "applicability": "Preferred USB-serial adapter; genuine FTDI, stable on Linux. Auto-detected (ftdi_serial).",
+       "connection": "SET THE JUMPER TO 3.3V first (unless the console is 5V). Target TX->adapter RX, target RX->adapter TX, GND->GND. Do NOT connect VCC.",
+       "commands": [
+        "# find the device:",
+        "dmesg | tail -n5   # -> /dev/ttyUSB0",
+        "minicom -D /dev/ttyUSB0 -b 115200   # try 115200,57600,38400,9600",
+        "# or: screen /dev/ttyUSB0 115200"
+       ],
+       "caveats": "Cross TX/RX. Confirm the console voltage with a multimeter (3.3V typical, sometimes 1.8V -> needs a level shifter). Leave VCC unconnected."
+      },
+      {
+       "tool": "CP210x (Silicon Labs) adapter",
+       "applicability": "Common USB-serial adapter; reliable cp210x kernel driver. Auto-detected (cp210x).",
+       "connection": "Same wiring as FTDI: TX<->RX crossed, GND common, no VCC; set 3.3V.",
+       "commands": [
+        "minicom -D /dev/ttyUSB0 -b 115200"
+       ],
+       "caveats": "Some CP2102 clones are fixed-3.3V logic — verify against the target voltage."
+      },
+      {
+       "tool": "CH340 adapter",
+       "applicability": "Cheap USB-serial; ch341 kernel driver. Auto-detected (ch340).",
+       "connection": "Same wiring; confirm the 3.3V/5V jumper or pin.",
+       "commands": [
+        "minicom -D /dev/ttyUSB0 -b 115200"
+       ],
+       "caveats": "Clone quality varies; some CH340 boards drive 5V logic by default — check before connecting a 3.3V console."
+      },
+      {
+       "tool": "PL2303 adapter",
+       "applicability": "Older USB-serial; pl2303 driver. Auto-detected (pl2303).",
+       "connection": "Same wiring; set 3.3V.",
+       "commands": [
+        "minicom -D /dev/ttyUSB0 -b 115200"
+       ],
+       "caveats": "Counterfeit PL2303HX chips are blocked by recent Windows drivers and flaky on Linux; prefer FTDI/CP210x if available."
+      },
+      {
+       "tool": "Raspberry Pi 4B/5 GPIO UART",
+       "applicability": "Manual option when you have only a Pi; also useful inline on a Pi appliance. Native 3.3V UART.",
+       "connection": "3.3V ONLY. Pi TXD=GPIO14(pin8) -> target RX, Pi RXD=GPIO15(pin10) -> target TX, GND=pin6. Enable the UART and free it from the Linux console first.",
+       "commands": [
+        "# enable UART, disable the login console on it (raspi-config / remove console=serial0 from cmdline.txt)",
+        "minicom -D /dev/serial0 -b 115200   # Pi 5/4: /dev/ttyAMA0 or /dev/serial0"
+       ],
+       "caveats": "3.3V only. Disable the Pi's own serial-console getty on that UART or it will fight your session. Pi TX->target RX (crossed)."
+      }
+     ]
     },
     {
      "title": "Serial Traffic Sensitive-Content Analysis",
@@ -724,7 +840,65 @@
       "Search decoded data for device identifiers, credentials, patient data, configuration secrets, and authentication tokens.",
       "Document any sensitive content transmitted over the serial interface."
      ],
-     "result": ""
+     "result": "",
+     "tool_options": [
+      "FTDI FT232RL breakout",
+      "CP210x (Silicon Labs) adapter",
+      "CH340 adapter",
+      "PL2303 adapter",
+      "Raspberry Pi 4B/5 GPIO UART"
+     ],
+     "tool_variants": [
+      {
+       "tool": "FTDI FT232RL breakout",
+       "applicability": "Preferred USB-serial adapter; genuine FTDI, stable on Linux. Auto-detected (ftdi_serial).",
+       "connection": "SET THE JUMPER TO 3.3V first (unless the console is 5V). Target TX->adapter RX, target RX->adapter TX, GND->GND. Do NOT connect VCC.",
+       "commands": [
+        "# find the device:",
+        "dmesg | tail -n5   # -> /dev/ttyUSB0",
+        "minicom -D /dev/ttyUSB0 -b 115200   # try 115200,57600,38400,9600",
+        "# or: screen /dev/ttyUSB0 115200"
+       ],
+       "caveats": "Cross TX/RX. Confirm the console voltage with a multimeter (3.3V typical, sometimes 1.8V -> needs a level shifter). Leave VCC unconnected."
+      },
+      {
+       "tool": "CP210x (Silicon Labs) adapter",
+       "applicability": "Common USB-serial adapter; reliable cp210x kernel driver. Auto-detected (cp210x).",
+       "connection": "Same wiring as FTDI: TX<->RX crossed, GND common, no VCC; set 3.3V.",
+       "commands": [
+        "minicom -D /dev/ttyUSB0 -b 115200"
+       ],
+       "caveats": "Some CP2102 clones are fixed-3.3V logic — verify against the target voltage."
+      },
+      {
+       "tool": "CH340 adapter",
+       "applicability": "Cheap USB-serial; ch341 kernel driver. Auto-detected (ch340).",
+       "connection": "Same wiring; confirm the 3.3V/5V jumper or pin.",
+       "commands": [
+        "minicom -D /dev/ttyUSB0 -b 115200"
+       ],
+       "caveats": "Clone quality varies; some CH340 boards drive 5V logic by default — check before connecting a 3.3V console."
+      },
+      {
+       "tool": "PL2303 adapter",
+       "applicability": "Older USB-serial; pl2303 driver. Auto-detected (pl2303).",
+       "connection": "Same wiring; set 3.3V.",
+       "commands": [
+        "minicom -D /dev/ttyUSB0 -b 115200"
+       ],
+       "caveats": "Counterfeit PL2303HX chips are blocked by recent Windows drivers and flaky on Linux; prefer FTDI/CP210x if available."
+      },
+      {
+       "tool": "Raspberry Pi 4B/5 GPIO UART",
+       "applicability": "Manual option when you have only a Pi; also useful inline on a Pi appliance. Native 3.3V UART.",
+       "connection": "3.3V ONLY. Pi TXD=GPIO14(pin8) -> target RX, Pi RXD=GPIO15(pin10) -> target TX, GND=pin6. Enable the UART and free it from the Linux console first.",
+       "commands": [
+        "# enable UART, disable the login console on it (raspi-config / remove console=serial0 from cmdline.txt)",
+        "minicom -D /dev/serial0 -b 115200   # Pi 5/4: /dev/ttyAMA0 or /dev/serial0"
+       ],
+       "caveats": "3.3V only. Disable the Pi's own serial-console getty on that UART or it will fight your session. Pi TX->target RX (crossed)."
+      }
+     ]
     }
    ]
   },
@@ -1389,7 +1563,64 @@
       "Connect a debug probe and scan with OpenOCD for active JTAG TAPs.",
       "Document all detected debug interfaces and access status."
      ],
-     "result": ""
+     "result": "",
+     "tool_options": [
+      "SEGGER J-Link",
+      "ST-Link V2/V2.1/V3",
+      "FT2232 / Tigard",
+      "Bus Pirate",
+      "Raspberry Pi 4B/5 GPIO (no USB probe)"
+     ],
+     "tool_variants": [
+      {
+       "tool": "SEGGER J-Link",
+       "applicability": "Preferred USB probe; broad SoC support, fast, reliable. Auto-detected by Gearbox (HW_SIGNATURES jlink).",
+       "connection": "JTAG: TCK/TMS/TDI/TDO + GND to the target debug pads; tie VTref to target I/O voltage (do NOT power the target from the probe). SWD: SWCLK/SWDIO/GND.",
+       "commands": [
+        "openocd -f interface/jlink.cfg -f target/<soc>.cfg -c 'init; scan_chain; exit'",
+        "openocd -f interface/jlink.cfg -f target/<soc>.cfg -c 'init; dap info 0; targets; halt; exit'"
+       ],
+       "caveats": "Set VTref to the measured target voltage first. A target cfg is needed for dap/halt/memory ops (scan_chain works without one)."
+      },
+      {
+       "tool": "ST-Link V2/V2.1/V3",
+       "applicability": "Cheap, ubiquitous; SWD-primary (ideal for Cortex-M SWD, limited raw JTAG). Auto-detected (stlink).",
+       "connection": "SWD: SWCLK/SWDIO/GND/(nRST); 3.3V reference on the target side.",
+       "commands": [
+        "openocd -f interface/stlink.cfg -f target/<soc>.cfg -c 'init; dap info 0; targets; halt; exit'"
+       ],
+       "caveats": "ST-Link speaks SWD best; for wide multi-TAP JTAG chains prefer J-Link/FT2232."
+      },
+      {
+       "tool": "FT2232 / Tigard",
+       "applicability": "Flexible FTDI MPSSE probe; JTAG+SWD, 3.3V-safe. Auto-detected (ft2232).",
+       "connection": "Wire per the FTDI layout cfg (Tigard labels its JTAG/SWD header); GND common.",
+       "commands": [
+        "openocd -f interface/ftdi/tigard.cfg -f target/<soc>.cfg -c 'init; scan_chain; exit'"
+       ],
+       "caveats": "Use the correct ftdi layout cfg for your board (tigard.cfg, or a custom ftdi/*.cfg) or the pins won't map."
+      },
+      {
+       "tool": "Bus Pirate",
+       "applicability": "Last-resort USB probe when nothing else is present. Auto-detected (buspirate).",
+       "connection": "CLK/MOSI/MISO/CS mapped to TCK/TDI/TDO/TMS per the buspirate.cfg; GND common.",
+       "commands": [
+        "openocd -f interface/buspirate.cfg -c 'adapter speed 100' -c 'init; scan_chain; exit'"
+       ],
+       "caveats": "Very slow (~kHz). Needs recent Bus Pirate firmware. Fine for a presence/IDCODE check, painful for dumps."
+      },
+      {
+       "tool": "Raspberry Pi 4B/5 GPIO (no USB probe)",
+       "applicability": "Automated FALLBACK: used by Gearbox only when running ON a Pi 4B/5 with no USB probe attached. Also the manual option when you have only a Pi.",
+       "connection": "3.3V ONLY. BCM pinout: TCK=GPIO11(pin23) TMS=GPIO25(pin22) TDI=GPIO10(pin19) TDO=GPIO9(pin21) TRST=GPIO7(pin26) SRST=GPIO24(pin18) GND=pin20/25.",
+       "commands": [
+        "# Pi 5 (linuxgpiod, RP1 -> gpiochip4):",
+        "openocd -f <generated openocd_rpi_gpio.cfg> -c 'init; scan_chain; exit'",
+        "# Pi 4 uses bcm2835gpio (peripheral_base 0xFE000000) — Gearbox generates the right driver per model."
+       ],
+       "caveats": "3.3V only — never wire a 5V target to Pi GPIO. Pi 5 GPIOs are behind the RP1 (use linuxgpiod, verify gpiochip4; bcm2835gpio does NOT work on Pi 5). ~100 kHz, slow. Confirm the target is wired to these exact pins before trusting a negative result."
+      }
+     ]
     },
     {
      "title": "Firmware Exfiltration via Debug Interface",
@@ -1409,7 +1640,64 @@
       "Review extracted firmware for sensitive data, credentials, and configuration information.",
       "Document the feasibility and results of firmware extraction."
      ],
-     "result": ""
+     "result": "",
+     "tool_options": [
+      "SEGGER J-Link",
+      "ST-Link V2/V2.1/V3",
+      "FT2232 / Tigard",
+      "Bus Pirate",
+      "Raspberry Pi 4B/5 GPIO (no USB probe)"
+     ],
+     "tool_variants": [
+      {
+       "tool": "SEGGER J-Link",
+       "applicability": "Preferred USB probe; broad SoC support, fast, reliable. Auto-detected by Gearbox (HW_SIGNATURES jlink).",
+       "connection": "JTAG: TCK/TMS/TDI/TDO + GND to the target debug pads; tie VTref to target I/O voltage (do NOT power the target from the probe). SWD: SWCLK/SWDIO/GND.",
+       "commands": [
+        "openocd -f interface/jlink.cfg -f target/<soc>.cfg -c 'init; scan_chain; exit'",
+        "openocd -f interface/jlink.cfg -f target/<soc>.cfg -c 'init; dap info 0; targets; halt; exit'"
+       ],
+       "caveats": "Set VTref to the measured target voltage first. A target cfg is needed for dap/halt/memory ops (scan_chain works without one)."
+      },
+      {
+       "tool": "ST-Link V2/V2.1/V3",
+       "applicability": "Cheap, ubiquitous; SWD-primary (ideal for Cortex-M SWD, limited raw JTAG). Auto-detected (stlink).",
+       "connection": "SWD: SWCLK/SWDIO/GND/(nRST); 3.3V reference on the target side.",
+       "commands": [
+        "openocd -f interface/stlink.cfg -f target/<soc>.cfg -c 'init; dap info 0; targets; halt; exit'"
+       ],
+       "caveats": "ST-Link speaks SWD best; for wide multi-TAP JTAG chains prefer J-Link/FT2232."
+      },
+      {
+       "tool": "FT2232 / Tigard",
+       "applicability": "Flexible FTDI MPSSE probe; JTAG+SWD, 3.3V-safe. Auto-detected (ft2232).",
+       "connection": "Wire per the FTDI layout cfg (Tigard labels its JTAG/SWD header); GND common.",
+       "commands": [
+        "openocd -f interface/ftdi/tigard.cfg -f target/<soc>.cfg -c 'init; scan_chain; exit'"
+       ],
+       "caveats": "Use the correct ftdi layout cfg for your board (tigard.cfg, or a custom ftdi/*.cfg) or the pins won't map."
+      },
+      {
+       "tool": "Bus Pirate",
+       "applicability": "Last-resort USB probe when nothing else is present. Auto-detected (buspirate).",
+       "connection": "CLK/MOSI/MISO/CS mapped to TCK/TDI/TDO/TMS per the buspirate.cfg; GND common.",
+       "commands": [
+        "openocd -f interface/buspirate.cfg -c 'adapter speed 100' -c 'init; scan_chain; exit'"
+       ],
+       "caveats": "Very slow (~kHz). Needs recent Bus Pirate firmware. Fine for a presence/IDCODE check, painful for dumps."
+      },
+      {
+       "tool": "Raspberry Pi 4B/5 GPIO (no USB probe)",
+       "applicability": "Automated FALLBACK: used by Gearbox only when running ON a Pi 4B/5 with no USB probe attached. Also the manual option when you have only a Pi.",
+       "connection": "3.3V ONLY. BCM pinout: TCK=GPIO11(pin23) TMS=GPIO25(pin22) TDI=GPIO10(pin19) TDO=GPIO9(pin21) TRST=GPIO7(pin26) SRST=GPIO24(pin18) GND=pin20/25.",
+       "commands": [
+        "# Pi 5 (linuxgpiod, RP1 -> gpiochip4):",
+        "openocd -f <generated openocd_rpi_gpio.cfg> -c 'init; scan_chain; exit'",
+        "# Pi 4 uses bcm2835gpio (peripheral_base 0xFE000000) — Gearbox generates the right driver per model."
+       ],
+       "caveats": "3.3V only — never wire a 5V target to Pi GPIO. Pi 5 GPIOs are behind the RP1 (use linuxgpiod, verify gpiochip4; bcm2835gpio does NOT work on Pi 5). ~100 kHz, slow. Confirm the target is wired to these exact pins before trusting a negative result."
+      }
+     ]
     },
     {
      "title": "SWD Debug Port Probing",
@@ -1429,7 +1717,51 @@
       "Attempt to read the DPIDR register to confirm debug port presence.",
       "Determine whether the debug interface is active, disabled, or protected."
      ],
-     "result": ""
+     "result": "",
+     "tool_options": [
+      "ST-Link V2/V3",
+      "SEGGER J-Link",
+      "FT2232 / Tigard",
+      "Raspberry Pi 4B/5 GPIO (no USB probe)"
+     ],
+     "tool_variants": [
+      {
+       "tool": "ST-Link V2/V3",
+       "applicability": "Preferred for SWD on Cortex-M. Auto-detected (stlink).",
+       "connection": "SWCLK/SWDIO/GND + optional nRST to the SWD pads; 3.3V reference.",
+       "commands": [
+        "openocd -f interface/stlink.cfg -f target/<soc>.cfg -c 'init; dap info 0; targets; halt; exit'"
+       ],
+       "caveats": "The go-to SWD probe; fast and well-supported."
+      },
+      {
+       "tool": "SEGGER J-Link",
+       "applicability": "Excellent SWD support + broad SoC coverage. Auto-detected (jlink).",
+       "connection": "SWCLK/SWDIO/GND; VTref to target voltage.",
+       "commands": [
+        "openocd -f interface/jlink.cfg -f target/<soc>.cfg -c 'init; dap info 0; targets; halt; exit'"
+       ],
+       "caveats": "Set VTref to target voltage; don't back-power the target."
+      },
+      {
+       "tool": "FT2232 / Tigard",
+       "applicability": "SWD via MPSSE; 3.3V-safe. Auto-detected (ft2232).",
+       "connection": "SWCLK/SWDIO/GND per the ftdi SWD layout cfg.",
+       "commands": [
+        "openocd -f interface/ftdi/tigard-swd.cfg -f target/<soc>.cfg -c 'init; dap info 0; halt; exit'"
+       ],
+       "caveats": "Use the SWD-specific ftdi layout cfg (SWDIO is bidirectional — needs the resistor/level per the board)."
+      },
+      {
+       "tool": "Raspberry Pi 4B/5 GPIO (no USB probe)",
+       "applicability": "Automated FALLBACK on a Pi 4B/5, and the manual Pi-only option.",
+       "connection": "3.3V ONLY. BCM pinout: SWCLK=GPIO25(pin22), SWDIO=GPIO24(pin18) with a series resistor (~1k) on SWDIO, GND=pin20, nRESET=GPIO18(pin12).",
+       "commands": [
+        "# Pi 5 (linuxgpiod): openocd -f <rpi_gpio_swd.cfg> -c 'transport select swd; init; dap info 0; halt; exit'"
+       ],
+       "caveats": "3.3V only. SWDIO is bidirectional — use the series resistor. Pi 5 = linuxgpiod/gpiochip4; Pi 4 = bcm2835gpio. Slow (~100 kHz)."
+      }
+     ]
     }
    ]
   },
@@ -2165,7 +2497,7 @@
      "result": ""
     },
     {
-     "title": "DNS Behaviour Analysis",
+     "title": "DNS Behavior Analysis",
      "testing_tools": [
       "ConfigDiscoveryModule",
       "tshark",
@@ -2730,7 +3062,52 @@
       "Verify the dump integrity by comparing multiple reads.",
       "Document the flash chip type, size, and dump result."
      ],
-     "result": ""
+     "result": "",
+     "tool_options": [
+      "CH341A programmer",
+      "FT2232 / Tigard",
+      "Bus Pirate",
+      "Raspberry Pi 4B/5 SPI"
+     ],
+     "tool_variants": [
+      {
+       "tool": "CH341A programmer",
+       "applicability": "Cheapest SPI-flash reader; SOIC8 clip. Auto-detected (ch341a).",
+       "connection": "SOIC8 test clip on the flash chip (pin-1 dot alignment); or in-circuit with the host CPU held in reset.",
+       "commands": [
+        "flashrom -p ch341a_spi -r dump1.bin",
+        "flashrom -p ch341a_spi -r dump2.bin   # read twice; sha256sum must match"
+       ],
+       "caveats": "Many CH341A clones drive 5V on the SPI lines — DANGEROUS for 3.3V flash; use a 3.3V-modded CH341A or a level shifter. In-circuit reads usually need the main CPU held in reset to avoid bus contention."
+      },
+      {
+       "tool": "FT2232 / Tigard",
+       "applicability": "3.3V-safe SPI reader via MPSSE. Auto-detected (ft2232).",
+       "connection": "Flash SCLK/MOSI/MISO/CS + GND + 3.3V to the clip, per the Tigard SPI header.",
+       "commands": [
+        "flashrom -p ft2232_spi:type=tigard,port=B -r dump1.bin"
+       ],
+       "caveats": "3.3V native (safe). Confirm port=B (Tigard SPI is on channel B)."
+      },
+      {
+       "tool": "Bus Pirate",
+       "applicability": "Slow fallback SPI reader. Auto-detected (buspirate).",
+       "connection": "CLK/MOSI/MISO/CS to the flash; GND common; 3.3V.",
+       "commands": [
+        "flashrom -p buspirate_spi:dev=/dev/ttyUSB0,spispeed=1M -r dump1.bin"
+       ],
+       "caveats": "Slow; good for small flash, painful for large dumps."
+      },
+      {
+       "tool": "Raspberry Pi 4B/5 SPI",
+       "applicability": "Native 3.3V SPI master via spidev — manual Pi-only option.",
+       "connection": "3.3V ONLY. SCLK=GPIO11(pin23), MOSI=GPIO10(pin19), MISO=GPIO9(pin21), CE0=GPIO8(pin24), GND=pin25. Enable SPI (dtparam=spi=on).",
+       "commands": [
+        "flashrom -p linux_spi:dev=/dev/spidev0.0,spispeed=8000 -r dump1.bin   # spispeed in kHz"
+       ],
+       "caveats": "3.3V native (safe for 3.3V flash). In-circuit reads may need the host CPU held in reset. Enable /dev/spidev0.0 first."
+      }
+     ]
     },
     {
      "title": "Firmware Binwalk Analysis",
@@ -2774,7 +3151,65 @@
       "If a login prompt appears, attempt common default credentials (root:root, admin:admin, admin:password).",
       "Document whether the serial console permits unauthenticated access or boot interruption."
      ],
-     "result": ""
+     "result": "",
+     "tool_options": [
+      "FTDI FT232RL breakout",
+      "CP210x (Silicon Labs) adapter",
+      "CH340 adapter",
+      "PL2303 adapter",
+      "Raspberry Pi 4B/5 GPIO UART"
+     ],
+     "tool_variants": [
+      {
+       "tool": "FTDI FT232RL breakout",
+       "applicability": "Preferred USB-serial adapter; genuine FTDI, stable on Linux. Auto-detected (ftdi_serial).",
+       "connection": "SET THE JUMPER TO 3.3V first (unless the console is 5V). Target TX->adapter RX, target RX->adapter TX, GND->GND. Do NOT connect VCC.",
+       "commands": [
+        "# find the device:",
+        "dmesg | tail -n5   # -> /dev/ttyUSB0",
+        "minicom -D /dev/ttyUSB0 -b 115200   # try 115200,57600,38400,9600",
+        "# or: screen /dev/ttyUSB0 115200"
+       ],
+       "caveats": "Cross TX/RX. Confirm the console voltage with a multimeter (3.3V typical, sometimes 1.8V -> needs a level shifter). Leave VCC unconnected."
+      },
+      {
+       "tool": "CP210x (Silicon Labs) adapter",
+       "applicability": "Common USB-serial adapter; reliable cp210x kernel driver. Auto-detected (cp210x).",
+       "connection": "Same wiring as FTDI: TX<->RX crossed, GND common, no VCC; set 3.3V.",
+       "commands": [
+        "minicom -D /dev/ttyUSB0 -b 115200"
+       ],
+       "caveats": "Some CP2102 clones are fixed-3.3V logic — verify against the target voltage."
+      },
+      {
+       "tool": "CH340 adapter",
+       "applicability": "Cheap USB-serial; ch341 kernel driver. Auto-detected (ch340).",
+       "connection": "Same wiring; confirm the 3.3V/5V jumper or pin.",
+       "commands": [
+        "minicom -D /dev/ttyUSB0 -b 115200"
+       ],
+       "caveats": "Clone quality varies; some CH340 boards drive 5V logic by default — check before connecting a 3.3V console."
+      },
+      {
+       "tool": "PL2303 adapter",
+       "applicability": "Older USB-serial; pl2303 driver. Auto-detected (pl2303).",
+       "connection": "Same wiring; set 3.3V.",
+       "commands": [
+        "minicom -D /dev/ttyUSB0 -b 115200"
+       ],
+       "caveats": "Counterfeit PL2303HX chips are blocked by recent Windows drivers and flaky on Linux; prefer FTDI/CP210x if available."
+      },
+      {
+       "tool": "Raspberry Pi 4B/5 GPIO UART",
+       "applicability": "Manual option when you have only a Pi; also useful inline on a Pi appliance. Native 3.3V UART.",
+       "connection": "3.3V ONLY. Pi TXD=GPIO14(pin8) -> target RX, Pi RXD=GPIO15(pin10) -> target TX, GND=pin6. Enable the UART and free it from the Linux console first.",
+       "commands": [
+        "# enable UART, disable the login console on it (raspi-config / remove console=serial0 from cmdline.txt)",
+        "minicom -D /dev/serial0 -b 115200   # Pi 5/4: /dev/ttyAMA0 or /dev/serial0"
+       ],
+       "caveats": "3.3V only. Disable the Pi's own serial-console getty on that UART or it will fight your session. Pi TX->target RX (crossed)."
+      }
+     ]
     }
    ]
   },
@@ -2956,7 +3391,64 @@
       "Determine whether the port grants memory/core access (MEM-AP + ROM table enumerated, CPU core halts) or enforces authentication / readout protection (access denied, sticky error, RDP).",
       "Record the dap-info evidence; raise a Critical finding only when memory/core access is actually granted (no debug auth)."
      ],
-     "result": ""
+     "result": "",
+     "tool_options": [
+      "SEGGER J-Link",
+      "ST-Link V2/V2.1/V3",
+      "FT2232 / Tigard",
+      "Bus Pirate",
+      "Raspberry Pi 4B/5 GPIO (no USB probe)"
+     ],
+     "tool_variants": [
+      {
+       "tool": "SEGGER J-Link",
+       "applicability": "Preferred USB probe; broad SoC support, fast, reliable. Auto-detected by Gearbox (HW_SIGNATURES jlink).",
+       "connection": "JTAG: TCK/TMS/TDI/TDO + GND to the target debug pads; tie VTref to target I/O voltage (do NOT power the target from the probe). SWD: SWCLK/SWDIO/GND.",
+       "commands": [
+        "openocd -f interface/jlink.cfg -f target/<soc>.cfg -c 'init; scan_chain; exit'",
+        "openocd -f interface/jlink.cfg -f target/<soc>.cfg -c 'init; dap info 0; targets; halt; exit'"
+       ],
+       "caveats": "Set VTref to the measured target voltage first. A target cfg is needed for dap/halt/memory ops (scan_chain works without one)."
+      },
+      {
+       "tool": "ST-Link V2/V2.1/V3",
+       "applicability": "Cheap, ubiquitous; SWD-primary (ideal for Cortex-M SWD, limited raw JTAG). Auto-detected (stlink).",
+       "connection": "SWD: SWCLK/SWDIO/GND/(nRST); 3.3V reference on the target side.",
+       "commands": [
+        "openocd -f interface/stlink.cfg -f target/<soc>.cfg -c 'init; dap info 0; targets; halt; exit'"
+       ],
+       "caveats": "ST-Link speaks SWD best; for wide multi-TAP JTAG chains prefer J-Link/FT2232."
+      },
+      {
+       "tool": "FT2232 / Tigard",
+       "applicability": "Flexible FTDI MPSSE probe; JTAG+SWD, 3.3V-safe. Auto-detected (ft2232).",
+       "connection": "Wire per the FTDI layout cfg (Tigard labels its JTAG/SWD header); GND common.",
+       "commands": [
+        "openocd -f interface/ftdi/tigard.cfg -f target/<soc>.cfg -c 'init; scan_chain; exit'"
+       ],
+       "caveats": "Use the correct ftdi layout cfg for your board (tigard.cfg, or a custom ftdi/*.cfg) or the pins won't map."
+      },
+      {
+       "tool": "Bus Pirate",
+       "applicability": "Last-resort USB probe when nothing else is present. Auto-detected (buspirate).",
+       "connection": "CLK/MOSI/MISO/CS mapped to TCK/TDI/TDO/TMS per the buspirate.cfg; GND common.",
+       "commands": [
+        "openocd -f interface/buspirate.cfg -c 'adapter speed 100' -c 'init; scan_chain; exit'"
+       ],
+       "caveats": "Very slow (~kHz). Needs recent Bus Pirate firmware. Fine for a presence/IDCODE check, painful for dumps."
+      },
+      {
+       "tool": "Raspberry Pi 4B/5 GPIO (no USB probe)",
+       "applicability": "Automated FALLBACK: used by Gearbox only when running ON a Pi 4B/5 with no USB probe attached. Also the manual option when you have only a Pi.",
+       "connection": "3.3V ONLY. BCM pinout: TCK=GPIO11(pin23) TMS=GPIO25(pin22) TDI=GPIO10(pin19) TDO=GPIO9(pin21) TRST=GPIO7(pin26) SRST=GPIO24(pin18) GND=pin20/25.",
+       "commands": [
+        "# Pi 5 (linuxgpiod, RP1 -> gpiochip4):",
+        "openocd -f <generated openocd_rpi_gpio.cfg> -c 'init; scan_chain; exit'",
+        "# Pi 4 uses bcm2835gpio (peripheral_base 0xFE000000) — Gearbox generates the right driver per model."
+       ],
+       "caveats": "3.3V only — never wire a 5V target to Pi GPIO. Pi 5 GPIOs are behind the RP1 (use linuxgpiod, verify gpiochip4; bcm2835gpio does NOT work on Pi 5). ~100 kHz, slow. Confirm the target is wired to these exact pins before trusting a negative result."
+      }
+     ]
     },
     {
      "title": "JTAG/SWD Pinout Discovery for Unknown Debug Headers",
@@ -2968,11 +3460,49 @@
      ],
      "finding_mapping": [],
      "methodology": [
-      "When no chain is found on standard adapter pinouts, treat unlabelled headers/test-pads as candidate debug interfaces.",
+      "When no chain is found on standard adapter pinouts, treat unlabeled headers/test-pads as candidate debug interfaces.",
       "Discover the TCK/TMS/TDI/TDO/nTRST assignment with a pin-discovery tool (JTAGulator, or jtagenum on a microcontroller) before re-running openocd enumeration.",
       "Record the pinout-unknown state so the operator can escalate to pin discovery."
      ],
-     "result": ""
+     "result": "",
+     "tool_options": [
+      "JTAGulator",
+      "Raspberry Pi 4B/5 GPIO (known pins only)",
+      "Multimeter + logic analyzer (assist)"
+     ],
+     "tool_variants": [
+      {
+       "tool": "JTAGulator",
+       "applicability": "Primary tool for discovering an UNKNOWN debug header: brute-forces TCK/TMS/TDI/TDO (and UART) across candidate pins. Requires acquisition (not auto-driven).",
+       "connection": "Connect all candidate header pins to the JTAGulator channels; set target voltage on the JTAGulator (measure first).",
+       "commands": [
+        "# On the JTAGulator serial console:",
+        "set target voltage (V)",
+        "run JTAG IDCODE scan (I)",
+        "run BYPASS scan (B)",
+        "run UART scan (U) if console suspected"
+       ],
+       "caveats": "Set the target voltage correctly or you can damage the target. JTAGulator finds the pins; then switch to a J-Link/ST-Link/Pi-GPIO probe to assess."
+      },
+      {
+       "tool": "Raspberry Pi 4B/5 GPIO (known pins only)",
+       "applicability": "Usable for pinout CONFIRMATION once candidate pins are known — not for brute-forcing unknown headers.",
+       "connection": "Wire the suspected TCK/TMS/TDI/TDO to the standard Pi JTAG pins (see the JTAG variant), 3.3V only.",
+       "commands": [
+        "openocd -f <generated openocd_rpi_gpio.cfg> -c 'init; scan_chain; exit'  # non-empty chain confirms the mapping"
+       ],
+       "caveats": "Cannot practically brute an unknown header (too many permutations by hand). Use after a JTAGulator or logic-analyzer narrows the pins."
+      },
+      {
+       "tool": "Multimeter + logic analyzer (assist)",
+       "applicability": "Narrow candidates before any active probe: GND by continuity, Vtarget on power rails, and clock/activity on a logic analyzer.",
+       "connection": "Multimeter probes for continuity/voltage; logic-analyzer clips on candidate pins while the target boots.",
+       "commands": [
+        "# identify GND (continuity to chassis/known GND), measure I/O voltage, watch for a free-running clock on TCK candidates"
+       ],
+       "caveats": "Characterization only; does not assess the port. Feeds the pin map to JTAGulator/Pi-GPIO."
+      }
+     ]
     }
    ]
   },
@@ -3112,7 +3642,7 @@
      "testing_tools": [
       "HmiTouchInjectionModule",
       "EMI probe",
-      "logic analyser / Bus Pirate"
+      "logic analyzer / Bus Pirate"
      ],
      "finding_mapping": [
       "GB-HMI-004"
@@ -3298,7 +3828,7 @@
    ]
   },
   {
-   "name": "Interface Identification & Characterisation",
+   "name": "Interface Identification & Characterization",
    "test_cases": [
     {
      "title": "JTAG/SWD Connector & Voltage Identification",
@@ -3364,8 +3894,8 @@
      "methodology": [
       "Locate a 3-4 pad serial group near the SoC; find GND by continuity with the board unpowered.",
       "Power on and meter the idle-high pin (TX) to establish the logic level (1.8/3.3/5V TTL or RS-232).",
-      "Distinguish TX (bursts on boot) from RX (quiet) with a scope or logic analyser.",
-      "Establish the baud rate by bit-width measurement, logic-analyser auto-baud, or a baud sweep.",
+      "Distinguish TX (bursts on boot) from RX (quiet) with a scope or logic analyzer.",
+      "Establish the baud rate by bit-width measurement, logic-analyzer auto-baud, or a baud sweep.",
       "Record the pinout, voltage level and baud before attaching an adapter for console login."
      ],
      "result": ""
@@ -3451,7 +3981,7 @@
      "testing_tools": [
       "I2cPinIdModule",
       "multimeter",
-      "logic analyser",
+      "logic analyzer",
       "camera"
      ],
      "finding_mapping": [],
@@ -3459,10 +3989,68 @@
       "Locate a candidate I2C bus: a 4-pad group (SDA/SCL/VCC/GND) near an EEPROM/sensor/SoC, or test pads beside a 24Cxx SOIC-8.",
       "With the board unpowered, map GND by continuity and identify the VCC rail.",
       "Power the board idle: SDA and SCL idle HIGH through the pull-ups; meter the rail to set the bus level (1.8/3.3/5V).",
-      "Separate SCL (clock, toggles only on transfer) from SDA (data) with a scope/logic analyser, or confirm with i2cdetect once an adapter is attached.",
+      "Separate SCL (clock, toggles only on transfer) from SDA (data) with a scope/logic analyzer, or confirm with i2cdetect once an adapter is attached.",
       "Confirm pull-ups are present and record the resolved pinout, level and pull-up determination."
      ],
-     "result": ""
+     "result": "",
+     "tool_options": [
+      "Multimeter + logic analyzer",
+      "Raspberry Pi 4B/5 native I2C",
+      "CH341A (I2C mode)",
+      "FT2232 / Tigard (I2C)",
+      "Bus Pirate (I2C mode)"
+     ],
+     "tool_variants": [
+      {
+       "tool": "Multimeter + logic analyzer",
+       "applicability": "TC-164 is pre-connection characterization: identify SDA/SCL, pull-up presence/value, and bus voltage before any master drives the bus.",
+       "connection": "Multimeter for GND/voltage/pull-up resistance; logic-analyzer clips on candidate SDA/SCL while the device boots.",
+       "commands": [
+        "# measure I/O voltage; confirm ~2.2k-10k pull-ups to Vdd on two lines; watch for START/STOP + ACKs on the analyzer"
+       ],
+       "caveats": "Characterization only. Feeds the bus parameters to the I2C master you pick for TC-165/166."
+      },
+      {
+       "tool": "Raspberry Pi 4B/5 native I2C",
+       "applicability": "Preferred for i2c-tools (i2cdetect/i2cdump): exposes a real /dev/i2c bus. Manual Pi-only option; native 3.3V.",
+       "connection": "3.3V ONLY. SDA=GPIO2(pin3), SCL=GPIO3(pin5), GND=pin6. Pi has on-board pull-ups; add none if the bus already has them. Enable I2C (dtparam=i2c_arm=on).",
+       "commands": [
+        "i2cdetect -y 1",
+        "i2cdump -y 1 0x50",
+        "eeprog -x -r 0:0x100 /dev/i2c-1 0x50   # EEPROM read (read-only)"
+       ],
+       "caveats": "3.3V only. Read-only: i2cdetect uses safe quick-write by default (-y 1); avoid i2cset on a live bus. Do NOT double-up pull-ups."
+      },
+      {
+       "tool": "CH341A (I2C mode)",
+       "applicability": "I2C master via the ch341 chip; needs the out-of-tree i2c-ch341-usb driver to appear as /dev/i2c-N. Auto-detected as hardware (ch341a).",
+       "connection": "SDA/SCL/GND to the bus; 3.3V (watch the 5V-clone caveat).",
+       "commands": [
+        "# with i2c-ch341-usb loaded: i2cdetect -y <N>; i2cdump -y <N> 0x50",
+        "# otherwise use CH341 vendor software / python-ch341"
+       ],
+       "caveats": "Driver is out-of-tree (build i2c-ch341-usb). 5V-clone CH341A boards endanger 3.3V buses — level-shift. A CP2112 (HID, not owned) would be the clean in-tree option."
+      },
+      {
+       "tool": "FT2232 / Tigard (I2C)",
+       "applicability": "I2C via MPSSE using pyftdi (not the kernel i2c-tools path). Auto-detected (ft2232).",
+       "connection": "SCL/SDA/GND per the Tigard I2C header; 3.3V.",
+       "commands": [
+        "python3 -c 'from pyftdi.i2c import I2cController; c=I2cController(); c.configure(\"ftdi://ftdi:2232/2\"); print([hex(a) for a in c.scan()])'"
+       ],
+       "caveats": "Uses pyftdi, not i2cdetect. 3.3V-safe. Good when you already have a Tigard/FT2232."
+      },
+      {
+       "tool": "Bus Pirate (I2C mode)",
+       "applicability": "I2C via the Bus Pirate's own macro mode or pyBusPirate. Auto-detected (buspirate).",
+       "connection": "CLK=SCL, MOSI=SDA, GND; 3.3V; enable on-board pull-ups only if the bus lacks them.",
+       "commands": [
+        "# Bus Pirate terminal: m -> I2C -> (1) scan with the (0xNN) search macro",
+        "# or flashrom for I2C EEPROMs where supported"
+       ],
+       "caveats": "Own CLI, not i2c-tools. Slow. Enable pull-ups carefully."
+      }
+     ]
     },
     {
      "title": "I2C Bus Device Enumeration (Read-Only)",
@@ -3479,7 +4067,55 @@
       "Enumerate the adapter's bus only (i2cdetect -l, then i2cdetect -y -r <bus>) using the read method; never blind-probe the tester's internal SMBus.",
       "Classify responding addresses (EEPROM 0x50-0x57, RTC/IMU 0x68, sensors, GPIO expanders) and record the device inventory."
      ],
-     "result": ""
+     "result": "",
+     "tool_options": [
+      "Raspberry Pi 4B/5 native I2C",
+      "CH341A (I2C mode)",
+      "FT2232 / Tigard (I2C)",
+      "Bus Pirate (I2C mode)"
+     ],
+     "tool_variants": [
+      {
+       "tool": "Raspberry Pi 4B/5 native I2C",
+       "applicability": "Preferred for i2c-tools (i2cdetect/i2cdump): exposes a real /dev/i2c bus. Manual Pi-only option; native 3.3V.",
+       "connection": "3.3V ONLY. SDA=GPIO2(pin3), SCL=GPIO3(pin5), GND=pin6. Pi has on-board pull-ups; add none if the bus already has them. Enable I2C (dtparam=i2c_arm=on).",
+       "commands": [
+        "i2cdetect -y 1",
+        "i2cdump -y 1 0x50",
+        "eeprog -x -r 0:0x100 /dev/i2c-1 0x50   # EEPROM read (read-only)"
+       ],
+       "caveats": "3.3V only. Read-only: i2cdetect uses safe quick-write by default (-y 1); avoid i2cset on a live bus. Do NOT double-up pull-ups."
+      },
+      {
+       "tool": "CH341A (I2C mode)",
+       "applicability": "I2C master via the ch341 chip; needs the out-of-tree i2c-ch341-usb driver to appear as /dev/i2c-N. Auto-detected as hardware (ch341a).",
+       "connection": "SDA/SCL/GND to the bus; 3.3V (watch the 5V-clone caveat).",
+       "commands": [
+        "# with i2c-ch341-usb loaded: i2cdetect -y <N>; i2cdump -y <N> 0x50",
+        "# otherwise use CH341 vendor software / python-ch341"
+       ],
+       "caveats": "Driver is out-of-tree (build i2c-ch341-usb). 5V-clone CH341A boards endanger 3.3V buses — level-shift. A CP2112 (HID, not owned) would be the clean in-tree option."
+      },
+      {
+       "tool": "FT2232 / Tigard (I2C)",
+       "applicability": "I2C via MPSSE using pyftdi (not the kernel i2c-tools path). Auto-detected (ft2232).",
+       "connection": "SCL/SDA/GND per the Tigard I2C header; 3.3V.",
+       "commands": [
+        "python3 -c 'from pyftdi.i2c import I2cController; c=I2cController(); c.configure(\"ftdi://ftdi:2232/2\"); print([hex(a) for a in c.scan()])'"
+       ],
+       "caveats": "Uses pyftdi, not i2cdetect. 3.3V-safe. Good when you already have a Tigard/FT2232."
+      },
+      {
+       "tool": "Bus Pirate (I2C mode)",
+       "applicability": "I2C via the Bus Pirate's own macro mode or pyBusPirate. Auto-detected (buspirate).",
+       "connection": "CLK=SCL, MOSI=SDA, GND; 3.3V; enable on-board pull-ups only if the bus lacks them.",
+       "commands": [
+        "# Bus Pirate terminal: m -> I2C -> (1) scan with the (0xNN) search macro",
+        "# or flashrom for I2C EEPROMs where supported"
+       ],
+       "caveats": "Own CLI, not i2c-tools. Slow. Enable pull-ups carefully."
+      }
+     ]
     },
     {
      "title": "I2C Configuration EEPROM Read & Data-at-Rest Review",
@@ -3497,7 +4133,55 @@
       "Review the dump for unencrypted configuration, calibration constants, serial numbers, credentials or keys at rest.",
       "If sensitive data is present, raise the data-at-rest finding and recommend encryption / secret removal and restricted bus access."
      ],
-     "result": ""
+     "result": "",
+     "tool_options": [
+      "Raspberry Pi 4B/5 native I2C",
+      "CH341A (I2C mode)",
+      "FT2232 / Tigard (I2C)",
+      "Bus Pirate (I2C mode)"
+     ],
+     "tool_variants": [
+      {
+       "tool": "Raspberry Pi 4B/5 native I2C",
+       "applicability": "Preferred for i2c-tools (i2cdetect/i2cdump): exposes a real /dev/i2c bus. Manual Pi-only option; native 3.3V.",
+       "connection": "3.3V ONLY. SDA=GPIO2(pin3), SCL=GPIO3(pin5), GND=pin6. Pi has on-board pull-ups; add none if the bus already has them. Enable I2C (dtparam=i2c_arm=on).",
+       "commands": [
+        "i2cdetect -y 1",
+        "i2cdump -y 1 0x50",
+        "eeprog -x -r 0:0x100 /dev/i2c-1 0x50   # EEPROM read (read-only)"
+       ],
+       "caveats": "3.3V only. Read-only: i2cdetect uses safe quick-write by default (-y 1); avoid i2cset on a live bus. Do NOT double-up pull-ups."
+      },
+      {
+       "tool": "CH341A (I2C mode)",
+       "applicability": "I2C master via the ch341 chip; needs the out-of-tree i2c-ch341-usb driver to appear as /dev/i2c-N. Auto-detected as hardware (ch341a).",
+       "connection": "SDA/SCL/GND to the bus; 3.3V (watch the 5V-clone caveat).",
+       "commands": [
+        "# with i2c-ch341-usb loaded: i2cdetect -y <N>; i2cdump -y <N> 0x50",
+        "# otherwise use CH341 vendor software / python-ch341"
+       ],
+       "caveats": "Driver is out-of-tree (build i2c-ch341-usb). 5V-clone CH341A boards endanger 3.3V buses — level-shift. A CP2112 (HID, not owned) would be the clean in-tree option."
+      },
+      {
+       "tool": "FT2232 / Tigard (I2C)",
+       "applicability": "I2C via MPSSE using pyftdi (not the kernel i2c-tools path). Auto-detected (ft2232).",
+       "connection": "SCL/SDA/GND per the Tigard I2C header; 3.3V.",
+       "commands": [
+        "python3 -c 'from pyftdi.i2c import I2cController; c=I2cController(); c.configure(\"ftdi://ftdi:2232/2\"); print([hex(a) for a in c.scan()])'"
+       ],
+       "caveats": "Uses pyftdi, not i2cdetect. 3.3V-safe. Good when you already have a Tigard/FT2232."
+      },
+      {
+       "tool": "Bus Pirate (I2C mode)",
+       "applicability": "I2C via the Bus Pirate's own macro mode or pyBusPirate. Auto-detected (buspirate).",
+       "connection": "CLK=SCL, MOSI=SDA, GND; 3.3V; enable on-board pull-ups only if the bus lacks them.",
+       "commands": [
+        "# Bus Pirate terminal: m -> I2C -> (1) scan with the (0xNN) search macro",
+        "# or flashrom for I2C EEPROMs where supported"
+       ],
+       "caveats": "Own CLI, not i2c-tools. Slow. Enable pull-ups carefully."
+      }
+     ]
     }
    ]
   },
@@ -3537,6 +4221,47 @@
       "Read-only mount each filesystem (ro,noexec,nosuid,nodev), enumerate files, and triage for firmware, keys, credentials, logs and PHI.",
       "Optionally capture a read-only raw image (dd) for offline analysis.",
       "If unencrypted sensitive data is present, raise the data-at-rest finding and recommend encryption, secret/PHI removal and slot tamper-protection."
+     ],
+     "result": ""
+    }
+   ]
+  },
+  {
+   "name": "Internal Command Channel (AUTHN)",
+   "test_cases": [
+    {
+     "title": "Unauthenticated Internal Inter-Processor Command Channel (A53→M7→ECG)",
+     "testing_tools": [
+      "ripgrep",
+      "strings",
+      "ghidra",
+      "binwalk",
+      "sigrok-cli"
+     ],
+     "finding_mapping": [
+      "GB-AUTHN-001"
+     ],
+     "interfaces": [
+      "OS"
+     ],
+     "requires": {
+      "any_of": [
+       "TC-127",
+       "TC-147",
+       "TC-107"
+      ],
+      "rationale": "Reachable only after an authenticated A53 OS foothold (serial console TC-127, OS shell/console TC-147, or SSH TC-107). Mark N/A if no foothold is obtained."
+     },
+     "methodology": [
+      "Confirm authorization and that testing is on a non-clinical bench unit with no patient connection; the authentication gap is established by source review + endpoint enumeration (no disruptive command is sent to a running unit).",
+      "Precondition: obtain an authenticated A53 OS foothold (serial console TC-127 / OS shell TC-147 / SSH TC-107). Without one this test is N/A.",
+      "On the A53, enumerate the IPC/RPMSG subsystem non-destructively: remoteproc state (/sys/class/remoteproc/*), rpmsg channels/endpoints (/dev/rpmsg*, /sys/bus/rpmsg/devices/*/name), and the MU mailbox + vring reserved-memory (/proc/iomem, /proc/device-tree/reserved-memory).",
+      "Static review on the host (rg -i 'rpmsg|mailbox|spi|checksum|crc|hmac|sign|verify|auth|nonce|opcode') of the A53 backend, M7 firmware, and ECG firmware: recover the command struct and classify each leg's gate as none / integrity-only (CRC) / authenticated (HMAC or signature tied to a key the A53 does not hold).",
+      "If an HMAC/signature exists, verify where the key lives — a key readable by the A53 (file, env, baked into the backend) means the boundary is not real.",
+      "Enumerate the accepted opcode set and tag safety-relevant commands (reset, shutdown, firmware-stage, trigger-timing, alarm).",
+      "Passively observe legitimate framing: read a readable A53 endpoint (hexdump) and/or capture the M7↔ECG SPI with a logic analyzer (sigrok/PulseView) to confirm whether frames carry an auth tag or only a CRC.",
+      "By inspection, confirm a compromised A53 process could open /dev/rpmsgN and write a crafted frame the M7 accepts. Only on a sacrificial bench unit and only with a provably benign, non-safety opcode may acceptance be confirmed empirically; otherwise stop at inspection.",
+      "Raise GB-AUTHN-001 if any leg accepts unauthenticated commands; apply the CVSS + ISO 14971 patient-harm overlay per the reachable opcode set."
      ],
      "result": ""
     }

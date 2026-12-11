@@ -2,7 +2,7 @@
  "version": "1.6.0",
  "tool": "gearbox",
  "generated": "2026-12-10T08:28:16",
- "total": 275,
+ "total": 276,
  "from_existing": 87,
  "newly_scaffolded": 166,
  "findings": [
@@ -885,7 +885,7 @@
    "validation_tools": [
     "OWASP-A06:2021"
    ],
-   "description": "Nuclei matched a CVE-tagged template against the target. The response pattern confirms the service is exhibiting behaviour consistent with the disclosed vulnerability.",
+   "description": "Nuclei matched a CVE-tagged template against the target. The response pattern confirms the service is exhibiting behavior consistent with the disclosed vulnerability.",
    "impact": "An attacker could leverage this to gain significant unauthorized access, escalate privileges, or exfiltrate sensitive data from affected systems. Unpatched software contains known vulnerabilities with potentially available exploit code.",
    "_x_severity": "HIGH",
    "_x_category": "Vulnerability Assessment",
@@ -2902,7 +2902,7 @@
    "searchsploit_terms": [],
    "metasploit_modules": [],
    "kev": false,
-   "remediation_brief": "Ensure CAN bus access is physically restricted. Document observed frame IDs against expected device behaviour.",
+   "remediation_brief": "Ensure CAN bus access is physically restricted. Document observed frame IDs against expected device behavior.",
    "remediation_component": "",
    "remediation_category": "Network Security",
    "remediation_effort": "",
@@ -2911,7 +2911,7 @@
    "impact": "This finding provides informational context about the environment useful for security assessment and hardening. Network-level vulnerabilities may allow traffic interception, lateral movement, or unauthorized service access.",
    "_x_severity": "INFO",
    "_x_category": "Physical / Hardware",
-   "_x_remediation": "Ensure CAN bus access is physically restricted. Document observed frame IDs against expected device behaviour.",
+   "_x_remediation": "Ensure CAN bus access is physically restricted. Document observed frame IDs against expected device behavior.",
    "_x_references": []
   },
   {
@@ -3086,7 +3086,7 @@
    "searchsploit_terms": [],
    "metasploit_modules": [],
    "kev": false,
-   "remediation_brief": "Informational — expected behaviour. Review whether observed network configuration aligns with intended design.",
+   "remediation_brief": "Informational — expected behavior. Review whether observed network configuration aligns with intended design.",
    "remediation_component": "",
    "remediation_category": "Network Security",
    "remediation_effort": "",
@@ -3095,7 +3095,7 @@
    "impact": "This finding provides informational context about the environment useful for security assessment and hardening. Network-level vulnerabilities may allow traffic interception, lateral movement, or unauthorized service access.",
    "_x_severity": "INFO",
    "_x_category": "Network Discovery",
-   "_x_remediation": "Informational — expected behaviour. Review whether observed network configuration aligns with intended design.",
+   "_x_remediation": "Informational — expected behavior. Review whether observed network configuration aligns with intended design.",
    "_x_references": []
   },
   {
@@ -4113,7 +4113,7 @@
     "CWE-306",
     "CWE-284"
    ],
-   "description": "The DDC/CI (Display Data Channel Command Interface) channel over HDMI or DisplayPort is accessible and accepts control commands without authentication. An attacker with physical or software access to the video source can issue DDC/CI commands to adjust brightness, contrast, input selection, colour profiles, and power state of the connected display, or to read monitor asset information (MCCS capabilities). In environments with strict physical security requirements, uncontrolled display manipulation represents a tangible risk.",
+   "description": "The DDC/CI (Display Data Channel Command Interface) channel over HDMI or DisplayPort is accessible and accepts control commands without authentication. An attacker with physical or software access to the video source can issue DDC/CI commands to adjust brightness, contrast, input selection, color profiles, and power state of the connected display, or to read monitor asset information (MCCS capabilities). In environments with strict physical security requirements, uncontrolled display manipulation represents a tangible risk.",
    "impact": "An attacker could potentially exploit this weakness to gain partial access, disclose sensitive information, or degrade the security posture of the affected system. Physical security weaknesses may allow unauthorized hardware access, data extraction, or device manipulation.",
    "_x_severity": "MEDIUM",
    "_x_category": "Physical / Hardware",
@@ -8552,7 +8552,7 @@
    ],
    "metasploit_modules": [],
    "kev": false,
-   "remediation_brief": "Set Protected Management Frames to 'required' (802.11w MFPR) on the AP and device; WPA3-SAE mandates PMF. Where clients cannot support it, at minimum enable PMF-capable and prioritise a WPA3 migration.",
+   "remediation_brief": "Set Protected Management Frames to 'required' (802.11w MFPR) on the AP and device; WPA3-SAE mandates PMF. Where clients cannot support it, at minimum enable PMF-capable and prioritize a WPA3 migration.",
    "remediation_component": "Network",
    "remediation_category": "Configuration",
    "remediation_effort": "Moderate",
@@ -8938,7 +8938,7 @@
     "urh_cli"
    ],
    "description": "An active sub-GHz (300-928 MHz) transmission from the device under test was detected and/or decoded during a zero-knowledge spectrum survey.",
-   "impact": "The presence of a sub-GHz radio link expands the device's remotely-reachable attack surface; a listener in RF range can begin characterising and targeting the channel.",
+   "impact": "The presence of a sub-GHz radio link expands the device's remotely-reachable attack surface; a listener in RF range can begin characterizing and targeting the channel.",
    "_x_severity": "INFO",
    "_x_category": "Sub-GHz Discovery",
    "_x_remediation": "Inventory the emitter, band, and modulation; determine whether the transmission is in scope and whether it carries device data or control.",
@@ -10193,7 +10193,7 @@
     "ATR_analysis",
     "Wireshark (usbccid)"
    ],
-   "description": "The card's Answer-To-Reset (ATR) was captured and analysed, disclosing the card platform, chip, and card operating system.",
+   "description": "The card's Answer-To-Reset (ATR) was captured and analyzed, disclosing the card platform, chip, and card operating system.",
    "impact": "The ATR reveals the exact card OS/chip, letting an attacker select platform-specific attacks (known default keys, applet exploits, CVM weaknesses) and defines the surface tested in later phases.",
    "_x_severity": "INFO",
    "_x_category": "Smart Card Fingerprint",
@@ -10875,7 +10875,7 @@
    ],
    "metasploit_modules": [],
    "kev": false,
-   "remediation_brief": "Z-Wave frame headers are inherently cleartext; minimise information leakage by enforcing S2 on all traffic and physically limiting RF exposure of the mesh.",
+   "remediation_brief": "Z-Wave frame headers are inherently cleartext; minimize information leakage by enforcing S2 on all traffic and physically limiting RF exposure of the mesh.",
    "remediation_component": "Network",
    "remediation_category": "Access Control",
    "remediation_effort": "Moderate",
@@ -10888,7 +10888,7 @@
    "impact": "Maps the controller/slave topology and per-node command-class usage, letting an attacker identify locks, switches, and sensors and plan targeted forge/replay attacks against specific nodes.",
    "_x_severity": "INFO",
    "_x_category": "Z-Wave Enumeration",
-   "_x_remediation": "Z-Wave frame headers are inherently cleartext; minimise information leakage by enforcing S2 on all traffic and physically limiting RF exposure of the mesh.",
+   "_x_remediation": "Z-Wave frame headers are inherently cleartext; minimize information leakage by enforcing S2 on all traffic and physically limiting RF exposure of the mesh.",
    "_x_references": [
     "https://github.com/cureHsu/EZ-Wave/blob/master/tools/ezrecon.py"
    ]
@@ -12102,7 +12102,7 @@
    ],
    "metasploit_modules": [],
    "kev": false,
-   "remediation_brief": "Migrate the network server and end devices to LoRaWAN 1.1, which adds monotonic DevNonce handling and join-server nonce tracking; until then, maximise the DevNonce cache and monitor for repeated joins.",
+   "remediation_brief": "Migrate the network server and end devices to LoRaWAN 1.1, which adds monotonic DevNonce handling and join-server nonce tracking; until then, maximize the DevNonce cache and monitor for repeated joins.",
    "remediation_component": "Configuration",
    "remediation_category": "Access Control",
    "remediation_effort": "Significant",
@@ -12116,7 +12116,7 @@
    "impact": "The version gap leaves all OTAA joins susceptible to nonce reuse and Join-Request replay, providing a standing foothold for denial-of-service and session-reset attacks independent of any single observed replay.",
    "_x_severity": "MEDIUM",
    "_x_category": "LoRa / LoRaWAN",
-   "_x_remediation": "Migrate the network server and end devices to LoRaWAN 1.1, which adds monotonic DevNonce handling and join-server nonce tracking; until then, maximise the DevNonce cache and monitor for repeated joins.",
+   "_x_remediation": "Migrate the network server and end devices to LoRaWAN 1.1, which adds monotonic DevNonce handling and join-server nonce tracking; until then, maximize the DevNonce cache and monitor for repeated joins.",
    "_x_references": []
   },
   {
@@ -13570,6 +13570,69 @@
     "CWE-312",
     "CWE-313"
    ]
+  },
+  {
+   "id": "GB-AUTHN-001",
+   "title": "Unauthenticated Internal Inter-Processor Command Channel (A53→M7→ECG)",
+   "risk": "HIGH",
+   "cvss_v3_base": 8.6,
+   "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:C/C:L/I:H/A:H",
+   "cwe": [
+    "CWE-306",
+    "CWE-420",
+    "CWE-862"
+   ],
+   "cve_examples": [],
+   "aliases": [],
+   "description": "The internal command channel between the application processor (Cortex-A53, Linux) and the real-time/safety coprocessor (Cortex-M7), and between the M7 and the ECG Trigger Module microcontroller (SPI + RPMSG), carries control messages that are not cryptographically authenticated. Messages are gated at most by an integrity check (CRC/checksum) rather than by a message-authentication code or signature tied to a key the A53 does not freely hold. The transport is the OpenAMP/RPMSG remoteproc stack over a shared-memory vring and the NXP Messaging Unit (MU) mailbox, exposed on the A53 as /dev/rpmsg* endpoints. A process that has gained a foothold on the A53 OS can therefore open a channel endpoint and issue control commands — including reset, shutdown, firmware-stage, and trigger/alarm-affecting opcodes — that the M7 and, through it, the ECG module will accept as genuine.",
+   "impact": "A compromised or malicious A53 process can forge accepted control commands to the safety coprocessor and the ECG acquisition/trigger subsystem. Because the A53 compromise crosses into a separate security authority (the M7/ECG safety domain), the CVSS scope is Changed. PATIENT-HARM OVERLAY: if the reachable opcode set includes trigger timing, alarm indication, or ECG acquisition control, forged commands can suppress or delay alarms, alter trigger output, or halt monitoring — a life-threatening gap in care (ISO 14971 Critical; hazard link T-15). Severity is driven by Integrity:High and Availability:High on a safety processor, not by data disclosure.",
+   "remediation_brief": "Authenticate every control message on the A53↔M7 RPMSG and M7↔ECG SPI/RPMSG channels with a per-boot session key or HMAC/signature bound to a key the A53 does not hold in cleartext; reject unauthenticated and replayed commands (nonce/sequence), especially reset, shutdown, firmware-stage, trigger-timing and alarm opcodes; apply least-privilege to the /dev/rpmsg* endpoints so only the authorized service can open them.",
+   "_x_remediation": "Authenticate control messages (HMAC/signature + nonce) with a key held only by the M7/ECG side; enforce least-privilege on rpmsg endpoints; fail safe on verification failure.",
+   "remediation_category": "Authentication",
+   "remediation_component": "Platform / Inter-Processor Communication",
+   "remediation_effort": "",
+   "_x_category": "Internal Command Channel (AUTHN)",
+   "_x_severity": "HIGH",
+   "_x_references": [
+    "NXP i.MX8 Messaging Unit (MU) + OpenAMP/RPMSG remoteproc",
+    "MITRE ATT&CK for ICS T0855 Unauthorized Command Message",
+    "FDA Premarket Cybersecurity Guidance (2023) — authenticity of commands",
+    "IEC 81001-5-1 / AAMI TIR57 — inter-component trust boundaries"
+   ],
+   "mitre_attack": [
+    "T0855",
+    "T1559"
+   ],
+   "nist_csf2": [
+    "PR.AA-05",
+    "PR.DS-02",
+    "PR.PS-01"
+   ],
+   "kev": false,
+   "source_tools": [
+    "gearbox"
+   ],
+   "validation_tools": [
+    "ripgrep",
+    "ghidra",
+    "binwalk",
+    "sigrok-cli",
+    "strings"
+   ],
+   "gdpr": [],
+   "hitrust": [],
+   "iso_27001": [],
+   "iso_27002": [],
+   "metasploit_modules": [],
+   "nessus_plugin_ids": [],
+   "nist_800_171": [],
+   "nist_800_53": [],
+   "owasp_api": "",
+   "owasp_web": "",
+   "pci_dss_4": [],
+   "qualys_qids": [],
+   "searchsploit_terms": [],
+   "soc2": []
   }
  ]
 }

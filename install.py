@@ -948,83 +948,52 @@ def phase_symlinks(dry_run: bool) -> None:
 # Phase 6 — Service installation
 # ---------------------------------------------------------------------------
 
-SYSTEMD_UNIT = """\
-[Unit]
-Description=Gearbox Device Security Assessment Orchestrator
-After=network.target
-
-[Service]
-Type=simple
-User=root
-ExecStart=/usr/bin/python3 /opt/pr0t31n/Gearbox/gearbox.py
-WorkingDirectory=/opt/pr0t31n/Gearbox
-Restart=on-failure
-RestartSec=5
-Environment=PYTHONUNBUFFERED=1
-
-[Install]
-WantedBy=multi-user.target
-"""
-
-LAUNCHD_PLIST = """\
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
-  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key>
-    <string>com.pr0t31n.gearbox</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>/usr/bin/python3</string>
-        <string>/opt/pr0t31n/Gearbox/gearbox.py</string>
-    </array>
-    <key>WorkingDirectory</key>
-    <string>/opt/pr0t31n/Gearbox</string>
-    <key>RunAtLoad</key>
-    <false/>
-    <key>KeepAlive</key>
-    <false/>
-    <key>StandardOutPath</key>
-    <string>/var/log/gearbox.log</string>
-    <key>StandardErrorPath</key>
-    <string>/var/log/gearbox.err</string>
-</dict>
-</plist>
-"""
-
-
 def phase_service(os_id: str, dry_run: bool) -> None:
-    phase_header("PHASE 6 — Service Installation")
+    # Gearbox is a per-engagement CLI, NOT a daemon: it requires a CONFIG_YAML
+    # positional and runs a single assessment, then exits. It is launched
+    # on-demand by Gauntlet or from the command line — it must never run as a
+    # long-lived service. An earlier installer wrongly created a systemd unit
+    # (and a macOS launchd plist) that ran gearbox.py with no config, so it
+    # exited with an argument error and crash-looped on Restart=on-failure
+    # (burning CPU and spamming the journal). This phase now REMOVES any such
+    # stray service so a reinstall/upgrade self-heals the host, and never
+    # creates one.
+    phase_header("PHASE 6 — Service Cleanup (Gearbox is a CLI, not a daemon)")
     if os_id in ("kali", "ubuntu", "rhel", "suse"):
         service_path = Path("/etc/systemd/system/pr0t31n-gearbox.service")
-        info(f"Writing systemd unit: {service_path}")
-        if not dry_run:
-            try:
-                service_path.write_text(SYSTEMD_UNIT)
+        if service_path.exists():
+            info(f"Removing stray systemd unit: {service_path}")
+            if not dry_run:
+                run(["systemctl", "disable", "--now", "pr0t31n-gearbox"], dry_run=dry_run)
+                try:
+                    service_path.unlink()
+                except OSError as exc:
+                    error(f"Failed to remove service file: {exc}")
                 run(["systemctl", "daemon-reload"], dry_run=dry_run)
-                run(["systemctl", "enable", "pr0t31n-gearbox"], dry_run=dry_run)
-                success(f"Systemd service installed and enabled: {service_path}")
-            except OSError as exc:
-                error(f"Failed to write service file: {exc}")
+                run(["systemctl", "reset-failed", "pr0t31n-gearbox"], dry_run=dry_run)
+                success("Removed stray pr0t31n-gearbox service (Gearbox runs on-demand).")
+            else:
+                cprint(f"    [DRY-RUN] Would disable + remove {service_path}", MAGENTA)
         else:
-            cprint(f"    [DRY-RUN] Would write {service_path}", MAGENTA)
-            cprint(f"    [DRY-RUN] systemctl daemon-reload && systemctl enable pr0t31n-gearbox", MAGENTA)
+            info("No pr0t31n-gearbox service present — nothing to clean up.")
 
     elif os_id == "macos":
         plist_path = Path("/Library/LaunchDaemons/com.pr0t31n.gearbox.plist")
-        info(f"Writing launchd plist: {plist_path}")
-        if not dry_run:
-            try:
-                plist_path.write_text(LAUNCHD_PLIST)
-                run(["launchctl", "load", str(plist_path)], dry_run=dry_run)
-                success(f"Launchd plist installed: {plist_path}")
-            except OSError as exc:
-                error(f"Failed to write plist: {exc}")
+        if plist_path.exists():
+            info(f"Removing stray launchd plist: {plist_path}")
+            if not dry_run:
+                run(["launchctl", "unload", str(plist_path)], dry_run=dry_run)
+                try:
+                    plist_path.unlink()
+                except OSError as exc:
+                    error(f"Failed to remove plist: {exc}")
+                success("Removed stray com.pr0t31n.gearbox launchd plist.")
+            else:
+                cprint(f"    [DRY-RUN] Would unload + remove {plist_path}", MAGENTA)
         else:
-            cprint(f"    [DRY-RUN] Would write {plist_path}", MAGENTA)
+            info("No com.pr0t31n.gearbox plist present — nothing to clean up.")
     else:
-        warn(f"Service installation skipped for OS: {os_id}")
+        info(f"No service cleanup needed for OS: {os_id}")
 
 
 # ---------------------------------------------------------------------------
@@ -1205,11 +1174,11 @@ def main() -> None:
     else:
         note("Not running as root — skipping symlink creation.")
 
-    # Phase 6 — Service
+    # Phase 6 — Service cleanup (Gearbox is a CLI, not a daemon)
     if is_root() or dry_run:
         phase_service(os_id, dry_run)
     else:
-        note("Not running as root — skipping service installation.")
+        note("Not running as root — skipping service cleanup.")
 
     # Verify
     phase_verify()
